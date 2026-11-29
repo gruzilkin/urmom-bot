@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from ai_client import AIClient
-from conftest import provider_params
+from conftest import client_params
 from fake_store import FakeStore
 from claude_client import ClaudeClient
 from memory_manager import MemoryManager
@@ -42,10 +42,10 @@ def build_memory_context(
 
 
 summary_clients = pytest.mark.parametrize(
-    "ai_client", provider_params("claude-haiku", "codex-luna", "deepseek", "gemini"), indirect=True
+    "ai_client", client_params("claude_haiku", "codex_luna", "deepseek", "gemini"), indirect=True
 )
 merge_clients = pytest.mark.parametrize(
-    "ai_client", provider_params("claude-haiku", "codex-luna", "gemma", "deepseek", "grok"), indirect=True
+    "ai_client", client_params("claude_haiku", "codex_luna", "gemma", "deepseek", "grok"), indirect=True
 )
 
 

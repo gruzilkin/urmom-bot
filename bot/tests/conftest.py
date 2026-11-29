@@ -1,4 +1,5 @@
 import os
+import re
 import shutil
 from collections.abc import AsyncIterator, Callable, Iterator, Mapping
 from dataclasses import dataclass
@@ -22,7 +23,6 @@ from jev_client import JevClient
 from null_telemetry import NullTelemetry
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-INTEGRATION_DIR = Path(__file__).resolve().parent / "integration"
 
 TEST_TEMPERATURE = 0.1
 
@@ -35,84 +35,47 @@ def test_env() -> Mapping[str, str]:
 
 
 @dataclass(frozen=True)
-class Gate:
+class ClientProfile:
+    """A concrete client configuration. Settings mirror container.py, at a low temperature."""
+
     mark: pytest.MarkDecorator
-    option: str
-
-
-PAID = Gate(pytest.mark.paid, "--run-paid")
-HEAVY = Gate(pytest.mark.heavy, "--run-heavy")
-SLOW = Gate(pytest.mark.slow, "--run-gemma")
-GATES: tuple[Gate, ...] = (PAID, HEAVY, SLOW)
-
-
-@dataclass(frozen=True)
-class Provider:
-    mark: pytest.MarkDecorator
-    gate: Gate | None = None
+    build: Callable[[Mapping[str, str], NullTelemetry], Any]
     required_env: tuple[str, ...] = ()
     required_binary: str | None = None
 
     @property
-    def name(self) -> str:
+    def id(self) -> str:
         return self.mark.name
+
+    @property
+    def fixture(self) -> str:
+        return f"{self.id}_client"
 
     def unavailable_reason(self) -> str | None:
         env = test_env()
         missing = [name for name in self.required_env if not env.get(name)]
         if missing:
-            return f"{self.name}: {', '.join(missing)} not set"
+            return f"{self.id}: {', '.join(missing)} not set"
         if self.required_binary and shutil.which(self.required_binary) is None:
-            return f"{self.name}: `{self.required_binary}` not found on PATH"
+            return f"{self.id}: `{self.required_binary}` not found on PATH"
         return None
-
-
-GEMMA = Provider(pytest.mark.gemma, SLOW, required_env=("GEMMA_API_KEY", "GEMMA_MODEL"))
-GEMINI = Provider(pytest.mark.gemini, PAID, required_env=("GEMINI_API_KEY",))
-CLAUDE = Provider(pytest.mark.claude, required_binary="claude")
-CODEX = Provider(pytest.mark.codex, required_binary="codex")
-GROK = Provider(pytest.mark.grok, PAID, required_env=("GROK_API_KEY", "GROK_MODEL"))
-DEEPSEEK = Provider(pytest.mark.deepseek, PAID, required_env=("DEEPSEEK_API_KEY",))
-JEV = Provider(pytest.mark.jev, PAID, required_env=("JEV_API_KEY",))
-
-
-@dataclass(frozen=True)
-class ClientProfile:
-    """A concrete client configuration. Settings mirror container.py, at a low temperature."""
-
-    id: str
-    provider: Provider
-    build: Callable[[Mapping[str, str], NullTelemetry], Any]
-    heavy: bool = False
-
-    @property
-    def fixture(self) -> str:
-        return f"{self.id.replace('-', '_')}_client"
-
-    @property
-    def gates(self) -> list[Gate]:
-        gates = [self.provider.gate] if self.provider.gate else []
-        if self.heavy:
-            gates.append(HEAVY)
-        return gates
 
 
 PROFILES: dict[str, ClientProfile] = {
     p.id: p
     for p in [
         ClientProfile(
-            "gemma",
-            GEMMA,
+            pytest.mark.gemma,
             lambda env, t: GemmaClient(
                 api_key=env["GEMMA_API_KEY"],
                 model_name=env["GEMMA_MODEL"],
                 telemetry=t,
                 temperature=TEST_TEMPERATURE,
             ),
+            required_env=("GEMMA_API_KEY", "GEMMA_MODEL"),
         ),
         ClientProfile(
-            "gemini",
-            GEMINI,
+            pytest.mark.gemini,
             lambda env, t: GeminiClient(
                 api_key=env["GEMINI_API_KEY"],
                 model_name=env.get("GEMINI_FLASH_MODEL", "gemini-flash-latest"),
@@ -120,36 +83,34 @@ PROFILES: dict[str, ClientProfile] = {
                 temperature=TEST_TEMPERATURE,
                 thinking_level="low",
             ),
+            required_env=("GEMINI_API_KEY",),
         ),
         ClientProfile(
-            "claude",
-            CLAUDE,
+            pytest.mark.claude,
             lambda env, t: ClaudeClient(telemetry=t, model_name="claude-opus-5-5", timeout_seconds=300),
-            heavy=True,
+            required_binary="claude",
         ),
         ClientProfile(
-            "claude-haiku",
-            CLAUDE,
+            pytest.mark.claude_haiku,
             lambda env, t: ClaudeClient(
                 telemetry=t, model_name="claude-haiku-5-5", enable_web_search=False, timeout_seconds=60
             ),
+            required_binary="claude",
         ),
         ClientProfile(
-            "codex",
-            CODEX,
+            pytest.mark.codex,
             lambda env, t: CodexClient(telemetry=t, model_name="gpt-6-astra", model_reasoning_effort="low"),
-            heavy=True,
+            required_binary="codex",
         ),
         ClientProfile(
-            "codex-luna",
-            CODEX,
+            pytest.mark.codex_luna,
             lambda env, t: CodexClient(
                 telemetry=t, model_name="gpt-6-luna", model_reasoning_effort="high", enable_web_search=False
             ),
+            required_binary="codex",
         ),
         ClientProfile(
-            "grok",
-            GROK,
+            pytest.mark.grok,
             lambda env, t: GrokClient(
                 api_key=env["GROK_API_KEY"],
                 model_name=env["GROK_MODEL"],
@@ -157,10 +118,10 @@ PROFILES: dict[str, ClientProfile] = {
                 temperature=TEST_TEMPERATURE,
                 reasoning_effort="low",
             ),
+            required_env=("GROK_API_KEY", "GROK_MODEL"),
         ),
         ClientProfile(
-            "deepseek",
-            DEEPSEEK,
+            pytest.mark.deepseek,
             lambda env, t: DeepSeekClient(
                 api_key=env["DEEPSEEK_API_KEY"],
                 model_name=env.get("DEEPSEEK_MODEL", "deepseek-flash"),
@@ -169,31 +130,22 @@ PROFILES: dict[str, ClientProfile] = {
                 temperature=TEST_TEMPERATURE,
                 reasoning_effort="low",
             ),
+            required_env=("DEEPSEEK_API_KEY",),
         ),
         ClientProfile(
-            "jev",
-            JEV,
+            pytest.mark.jev,
             lambda env, t: JevClient(
                 api_key=env["JEV_API_KEY"],
                 telemetry=t,
                 model=env.get("JEV_MODEL", "jev-latest"),
                 timeout_seconds=15.0,
             ),
+            required_env=("JEV_API_KEY",),
         ),
     ]
 }
 
 PROFILES_BY_FIXTURE: dict[str, ClientProfile] = {p.fixture: p for p in PROFILES.values()}
-
-PROVIDER_MARKS: frozenset[str] = frozenset(p.provider.name for p in PROFILES.values())
-
-
-def _gate_marks(profile: ClientProfile) -> list[pytest.MarkDecorator]:
-    return [pytest.mark.integration, *(gate.mark for gate in profile.gates)]
-
-
-def _profile_marks(profile: ClientProfile) -> list[pytest.MarkDecorator]:
-    return [profile.provider.mark, *_gate_marks(profile)]
 
 
 def _check_profile_ids(profile_ids: tuple[str, ...]) -> None:
@@ -204,60 +156,40 @@ def _check_profile_ids(profile_ids: tuple[str, ...]) -> None:
         raise ValueError(f"Unknown client profiles {unknown}; known: {sorted(PROFILES)}")
 
 
-def provider_params(*profile_ids: str) -> list[ParameterSet]:
+def client_params(*profile_ids: str) -> list[ParameterSet]:
     """Parametrize an indirect `ai_client` fixture over the named client profiles.
 
-    @pytest.mark.parametrize("ai_client", provider_params("gemma", "claude"), indirect=True)
+    @pytest.mark.parametrize("ai_client", client_params("gemma", "claude"), indirect=True)
     """
     _check_profile_ids(profile_ids)
-    return [pytest.param(pid, id=pid, marks=_profile_marks(PROFILES[pid])) for pid in profile_ids]
-
-
-def pytest_addoption(parser: pytest.Parser) -> None:
-    parser.addoption("--run-paid", action="store_true", default=False, help="run tests against metered providers")
-    parser.addoption(
-        "--run-heavy", action="store_true", default=False, help="run tests against heavy models (Opus, gpt-6-astra)"
-    )
-    parser.addoption("--run-gemma", action="store_true", default=False, help="run tests against Gemma (slow, flaky)")
-
-
-def _closed_gate(config: pytest.Config, mark_names: set[str]) -> str | None:
-    for gate in GATES:
-        if gate.mark.name in mark_names and not config.getoption(gate.option):
-            return f"{gate.mark.name} tests are opt-in; pass {gate.option} to run"
-    return None
+    return [pytest.param(pid, id=pid, marks=PROFILES[pid].mark) for pid in profile_ids]
 
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    named = set(re.findall(r"\w+", config.getoption("markexpr")))
     for item in items:
         unreliable = item.get_closest_marker("unreliable")
         if unreliable is not None:
             reason = unreliable.kwargs.get("reason", "judgment call that models legitimately disagree on")
             item.add_marker(pytest.mark.xfail(reason=f"unreliable: {reason}", strict=False, raises=AssertionError))
-        # When params already name the provider under test, fixture clients are supporting roles:
-        # they gate the test but must not make `-m <provider>` select it.
-        has_subject = any(mark.name in PROVIDER_MARKS for mark in item.iter_markers())
-        for name in getattr(item, "fixturenames", ()):
-            profile = PROFILES_BY_FIXTURE.get(name)
-            if profile is not None:
-                for mark in _gate_marks(profile) if has_subject else _profile_marks(profile):
-                    item.add_marker(mark)
-        if INTEGRATION_DIR in Path(str(item.path)).parents:
-            item.add_marker(pytest.mark.integration)
-        reason = _closed_gate(config, {mark.name for mark in item.iter_markers()})
-        if reason:
-            item.add_marker(pytest.mark.skip(reason=reason))
+        # Params name the client under test; client fixtures are then only helpers and need no mark.
+        if not any(mark.name in PROFILES for mark in item.iter_markers()):
+            for name in getattr(item, "fixturenames", ()):
+                if name in PROFILES_BY_FIXTURE:
+                    item.add_marker(PROFILES_BY_FIXTURE[name].mark)
+        clients = {mark.name for mark in item.iter_markers() if mark.name in PROFILES}
+        if not clients <= named:
+            item.add_marker(
+                pytest.mark.skip(reason=f"AI clients are opt-in; run with -m {' or '.join(sorted(clients))}")
+            )
 
 
-def build_client(profile_id: str, telemetry: NullTelemetry, config: pytest.Config) -> Any:
+def client_for(request: pytest.FixtureRequest, profile_id: str) -> Any:
     profile = PROFILES[profile_id]
-    reason = _closed_gate(config, {gate.mark.name for gate in profile.gates})
+    reason = profile.unavailable_reason()
     if reason:
         pytest.skip(reason)
-    reason = profile.provider.unavailable_reason()
-    if reason:
-        pytest.skip(reason)
-    return profile.build(test_env(), telemetry)
+    return profile.build(test_env(), request.getfixturevalue("telemetry"))
 
 
 @pytest.fixture
@@ -272,14 +204,10 @@ def mock_sleep() -> Iterator[AsyncMock]:
 
 
 @pytest.fixture
-def ai_client(request: pytest.FixtureRequest, telemetry: NullTelemetry) -> AIClient:
+def ai_client(request: pytest.FixtureRequest) -> AIClient:
     if not hasattr(request, "param"):
-        raise pytest.UsageError("ai_client must be parametrized indirectly via provider_params(...)")
-    return build_client(request.param, telemetry, request.config)
-
-
-def client_for(request: pytest.FixtureRequest, profile_id: str) -> Any:
-    return build_client(profile_id, request.getfixturevalue("telemetry"), request.config)
+        raise pytest.UsageError("ai_client must be parametrized indirectly via client_params(...)")
+    return client_for(request, request.param)
 
 
 @pytest.fixture
@@ -299,7 +227,7 @@ def claude_client(request: pytest.FixtureRequest) -> ClaudeClient:
 
 @pytest.fixture
 def claude_haiku_client(request: pytest.FixtureRequest) -> ClaudeClient:
-    return client_for(request, "claude-haiku")
+    return client_for(request, "claude_haiku")
 
 
 @pytest.fixture
@@ -309,7 +237,7 @@ def codex_client(request: pytest.FixtureRequest) -> CodexClient:
 
 @pytest.fixture
 def codex_luna_client(request: pytest.FixtureRequest) -> CodexClient:
-    return client_for(request, "codex-luna")
+    return client_for(request, "codex_luna")
 
 
 @pytest.fixture

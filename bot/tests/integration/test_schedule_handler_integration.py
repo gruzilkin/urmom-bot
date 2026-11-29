@@ -4,7 +4,7 @@ import pytest
 from croniter import croniter
 
 from ai_client import AIClient
-from conftest import provider_params
+from conftest import client_params
 from conversation_formatter import ConversationFormatter
 from null_telemetry import NullTelemetry
 from request_helpers import make_request, passthrough_user_resolver, utc_store
@@ -12,7 +12,7 @@ from schedule_handler import ScheduleHandler
 from schemas import ScheduleParams
 from store import GuildConfig, Store
 
-pytestmark = pytest.mark.parametrize("ai_client", provider_params("codex", "deepseek", "gemini", "grok"), indirect=True)
+pytestmark = pytest.mark.parametrize("ai_client", client_params("codex", "deepseek", "gemini", "grok"), indirect=True)
 
 
 @pytest.fixture

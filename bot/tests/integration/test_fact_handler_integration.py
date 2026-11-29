@@ -5,7 +5,7 @@ import pytest
 
 from ai_client import AIClient
 from ai_router import AiRouter
-from conftest import provider_params
+from conftest import client_params
 from conversation_formatter import ConversationFormatter
 from fact_handler import FactHandler
 from fake_store import FakeStore
@@ -16,7 +16,7 @@ from null_telemetry import NullTelemetry
 from request_helpers import make_request, utc_store
 from route_selector import LlmRouteSelector, build_route_descriptions
 
-pytestmark = pytest.mark.parametrize("ai_client", provider_params("codex", "gemma", "deepseek", "grok"), indirect=True)
+pytestmark = pytest.mark.parametrize("ai_client", client_params("codex", "gemma", "deepseek", "grok"), indirect=True)
 
 
 @dataclass

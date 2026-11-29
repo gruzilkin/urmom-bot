@@ -3,12 +3,12 @@ import re
 import pytest
 
 from ai_client import AIClient
-from conftest import provider_params
+from conftest import client_params
 from null_telemetry import NullTelemetry
 from response_summarizer import ResponseSummarizer
 
 pytestmark = pytest.mark.parametrize(
-    "ai_client", provider_params("claude-haiku", "codex-luna", "codex", "gemma", "grok"), indirect=True
+    "ai_client", client_params("claude_haiku", "codex_luna", "codex", "gemma", "grok"), indirect=True
 )
 
 

@@ -4,7 +4,7 @@ import pytest
 
 from ai_client import AIClient
 from attachment_processor import AttachmentProcessor
-from conftest import provider_params
+from conftest import client_params
 from null_redis_cache import NullRedisCache
 from null_telemetry import NullTelemetry
 from request_helpers import unused_ai_client
@@ -26,7 +26,7 @@ def article_processor(telemetry: NullTelemetry) -> AttachmentProcessor:
     return build_processor(unused_ai_client("article extraction must not call the AI"), telemetry)
 
 
-@pytest.mark.parametrize("ai_client", provider_params("codex-luna", "gemma"), indirect=True)
+@pytest.mark.parametrize("ai_client", client_params("codex_luna", "gemma"), indirect=True)
 async def test_process_image_attachment_from_url(attachment_processor: AttachmentProcessor) -> None:
     image_url = (
         "https://upload.wikimedia.org/wikipedia/commons/thumb/c/c2/"

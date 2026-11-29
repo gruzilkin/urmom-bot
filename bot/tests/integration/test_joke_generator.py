@@ -3,7 +3,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from ai_client import AIClient
-from conftest import provider_params
+from conftest import client_params
 from conversation_formatter import ConversationFormatter
 from jev_client import JevClient
 from joke_generator import JokeGenerator
@@ -111,7 +111,7 @@ def jev_joke_generator(
     )
 
 
-@pytest.mark.parametrize("ai_client", provider_params("grok", "gemini"), indirect=True)
+@pytest.mark.parametrize("ai_client", client_params("grok", "gemini"), indirect=True)
 async def test_generate_joke(joke_writer: JokeGenerator) -> None:
     test_message = "tldr, it's basically switch 1 with some extra coloured plastic"
 
@@ -120,7 +120,7 @@ async def test_generate_joke(joke_writer: JokeGenerator) -> None:
     assert len(result) > 0
 
 
-@pytest.mark.parametrize("ai_client", provider_params("grok", "gemini"), indirect=True)
+@pytest.mark.parametrize("ai_client", client_params("grok", "gemini"), indirect=True)
 async def test_generate_country_joke(joke_writer: JokeGenerator) -> None:
     test_message = "I like to eat"
     country = "France"
@@ -131,7 +131,7 @@ async def test_generate_country_joke(joke_writer: JokeGenerator) -> None:
 
 
 @pytest.mark.parametrize(
-    "ai_client", provider_params("claude-haiku", "codex-luna", "gemma", "deepseek", "grok"), indirect=True
+    "ai_client", client_params("claude_haiku", "codex_luna", "gemma", "deepseek", "grok"), indirect=True
 )
 @joke_cases
 async def test_is_joke_realistic_pairs(

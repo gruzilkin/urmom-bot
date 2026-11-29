@@ -5,7 +5,7 @@ import pytest
 
 from ai_client import AIClient
 from ai_router import AiRouter
-from conftest import provider_params
+from conftest import client_params
 from conversation_formatter import ConversationFormatter
 from conversation_graph import ConversationMessage
 from fact_handler import FactHandler
@@ -23,7 +23,7 @@ RESOLVE_MEMBER_NAME = "QuantumFox"
 RESOLVE_ALIAS = "крокодил"
 
 pytestmark = pytest.mark.parametrize(
-    "ai_client", provider_params("claude-haiku", "codex-luna", "deepseek", "grok"), indirect=True
+    "ai_client", client_params("claude_haiku", "codex_luna", "deepseek", "grok"), indirect=True
 )
 
 

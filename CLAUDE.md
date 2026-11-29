@@ -17,23 +17,28 @@ urmom-bot is a Discord bot that generates AI-powered "ur mom" jokes, country-spe
 pytest, configured in `pyproject.toml`; run from the repo root.
 
 ```bash
-source .venv/bin/activate && python -m pytest -m "not integration"   # unit tests only, offline, fast
-source .venv/bin/activate && python -m pytest                         # unit + light Claude/Codex models (claude-haiku, codex-luna)
-source .venv/bin/activate && python -m pytest -m claude               # one provider
-source .venv/bin/activate && python -m pytest --run-paid              # also metered providers (gemini, jev, grok, deepseek)
-source .venv/bin/activate && python -m pytest --run-heavy             # also heavy subscription models (Opus, gpt-6-astra)
-source .venv/bin/activate && python -m pytest --run-gemma             # also Gemma (free but slow and flaky)
+source .venv/bin/activate && python -m pytest bot/tests/unit            # unit tests only, offline, fast
+source .venv/bin/activate && python -m pytest                           # unit + integration tests without an AI client
+source .venv/bin/activate && python -m pytest -m jev                    # only Jev tests
+source .venv/bin/activate && python -m pytest -m "jev or claude_haiku"  # only Jev and Haiku tests
 ```
 
 ### Test Structure
-- Unit tests: `bot/tests/unit/`; integration tests: `bot/tests/integration/` (auto-marked `integration`)
+- Unit tests: `bot/tests/unit/`; integration tests: `bot/tests/integration/`
 - Native pytest functions and fixtures; async tests need no decorator (`asyncio_mode = "auto"`)
 - **AI providers in integration tests** (`bot/tests/conftest.py`):
-  - The client profile registry (`PROFILES`) is the single source of truth: provider mark, whether it is paid,
+  - The client profile registry (`PROFILES`) is the single source of truth: client mark,
     how to check availability (env key or CLI on PATH), and how to build the client (mirrors `container.py`)
   - Client-specific tests request a per-profile fixture (`claude_client`, `codex_luna_client`, ...)
-  - Capability tests declare their providers: `@pytest.mark.parametrize("ai_client", provider_params("gemma", "claude"), indirect=True)`
-  - Provider marks and `paid` are applied automatically; unavailable providers skip; paid ones skip without `--run-paid`, heavy models without `--run-heavy` (they share the 5h CLI quota), Gemma without `--run-gemma`
+  - Capability tests declare their clients: `@pytest.mark.parametrize("ai_client", client_params("gemma", "claude"), indirect=True)`
+  - Every client has its own mark: `claude` is Opus, `claude_haiku` is Haiku, `codex` is gpt-6-astra, `codex_luna` is
+    gpt-6-luna. The same name is used for the mark, profile id, test id and `<name>_client` fixture
+  - AI clients are all off by default, with no groups or enabling flags: `-m` must name each client under test, otherwise
+    its tests skip. This makes real calls: gemini, grok, deepseek and jev are paid; claude and codex are heavy on the
+    5h CLI quota
+  - Client marks are applied automatically and name only the client under test. Helper clients (e.g. Haiku summarizing
+    in a grok test) are unmarked and don't need to be named; use `claude_haiku` for them
+  - Tests whose client is named but unavailable (missing key or CLI) skip
   - Never read provider credentials with `os.getenv` in test files
 - `@pytest.mark.unreliable(reason=...)` marks judgment calls models legitimately disagree on (borderline humor,
   mixed-language detection, which details a summary keeps): they still run, but a failure shows as XFAIL, not FAILED

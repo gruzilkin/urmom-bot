@@ -1,13 +1,13 @@
 import pytest
 
-from conftest import client_for, provider_params
+from conftest import client_for, client_params
 from language_detector import LanguageDetector
 from null_telemetry import NullTelemetry
 
-LLM_PROFILES = ("claude-haiku", "codex-luna", "deepseek", "grok")
-JEV_FALLBACK_PROFILE = "claude-haiku"
+LLM_PROFILES = ("claude_haiku", "codex_luna", "deepseek", "grok")
+JEV_FALLBACK_PROFILE = "claude_haiku"
 
-pytestmark = pytest.mark.parametrize("language_detector", provider_params(*LLM_PROFILES, "jev"), indirect=True)
+pytestmark = pytest.mark.parametrize("language_detector", client_params(*LLM_PROFILES, "jev"), indirect=True)
 
 
 @pytest.fixture

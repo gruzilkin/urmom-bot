@@ -4,7 +4,7 @@ import pytest
 
 from ai_client import AIClient
 from claude_client import ClaudeClient
-from conftest import provider_params
+from conftest import client_params
 from conversation_formatter import ConversationFormatter
 from conversation_graph import ConversationMessage
 from fake_store import FakeStore
@@ -54,7 +54,7 @@ def generator(
     )
 
 
-@pytest.mark.parametrize("ai_client", provider_params("grok", "gemini"), indirect=True)
+@pytest.mark.parametrize("ai_client", client_params("grok", "gemini"), indirect=True)
 async def test_generate_wisdom_with_conversation_context(generator: WisdomGenerator, store: FakeStore) -> None:
     """Test generating wisdom with realistic physicist conversation from FakeStore."""
     start_date = datetime(1905, 3, 3, 9, 15, tzinfo=UTC)

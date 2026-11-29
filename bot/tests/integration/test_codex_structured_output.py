@@ -4,13 +4,13 @@ import pytest
 
 from ai_client import AIClient
 from codex_client import CodexClient
-from conftest import provider_params
+from conftest import client_params
 from schemas import GeneralParams
 
 _ALLOWED_BACKENDS = set(GeneralParams.model_json_schema()["properties"]["ai_backend"]["enum"])
 
 
-@pytest.mark.parametrize("ai_client", provider_params("codex", "codex-luna"), indirect=True)
+@pytest.mark.parametrize("ai_client", client_params("codex", "codex_luna"), indirect=True)
 async def test_general_params_optional_fields(ai_client: AIClient) -> None:
     """Cover a Codex strict mode regression for missing `required` fields and unsupported numeric bounds."""
     prompt = (

@@ -1,12 +1,12 @@
 import pytest
 
 from ai_client import AIClient
-from conftest import provider_params
+from conftest import client_params
 from schemas import YesNo
 
 pytestmark = pytest.mark.parametrize(
     "ai_client",
-    provider_params("claude", "claude-haiku", "codex", "codex-luna", "deepseek", "gemini", "gemma", "grok"),
+    client_params("claude", "claude_haiku", "codex", "codex_luna", "deepseek", "gemini", "gemma", "grok"),
     indirect=True,
 )
 

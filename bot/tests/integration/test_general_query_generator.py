@@ -6,7 +6,7 @@ import pytest
 
 from ai_client import AIClient
 from claude_client import ClaudeClient
-from conftest import provider_params
+from conftest import client_params
 from conversation_formatter import ConversationFormatter
 from conversation_graph import ConversationMessage
 from general_query_generator import GeneralQueryGenerator
@@ -19,7 +19,7 @@ from response_summarizer import ResponseSummarizer
 from schemas import GeneralParams
 
 pytestmark = pytest.mark.parametrize(
-    "ai_client", provider_params("claude", "codex", "deepseek", "gemini", "grok", "gemma"), indirect=True
+    "ai_client", client_params("claude", "codex", "deepseek", "gemini", "grok", "gemma"), indirect=True
 )
 
 REQUESTING_USER_ID = 1000
