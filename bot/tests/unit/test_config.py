@@ -1,21 +1,54 @@
-import unittest
 import os
 from unittest.mock import patch
+
+import pytest
+
 from config import AppConfig
 
 
-class TestAppConfig(unittest.TestCase):
-    """Test the centralized AppConfig model."""
+@pytest.fixture(autouse=True)
+def isolated_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(AppConfig.model_config, "env_file", None)
+    for field_name in AppConfig.model_fields:
+        monkeypatch.delenv(field_name.upper(), raising=False)
 
-    def test_config_validation_success(self):
-        """Test that valid configuration is accepted."""
-        config = AppConfig(
+
+def test_config_validation_success() -> None:
+    config = AppConfig(
+        postgres_host="localhost",
+        postgres_port=5432,
+        postgres_user="test",
+        postgres_password="test",
+        postgres_db="test",
+        gemini_api_key="test-key",
+        gemma_api_key="test-gemma-key",
+        gemma_model="gemma-3-27b-it",
+        grok_api_key="test-grok-key",
+        grok_model="grok-beta",
+        deepseek_api_key="test-deepseek-key",
+        discord_token="test-token",
+        sample_jokes_count=5,
+        sample_jokes_coef=1.0,
+        tinyurl_api_token="test-tinyurl-token",
+    )
+
+    assert config.postgres_host == "localhost"
+    assert config.postgres_port == 5432
+    assert config.gemini_flash_model == "gemini-flash-latest"
+    assert config.deepseek_model == "deepseek-flash"
+    assert config.deepseek_base_url == "https://api.deepseek.com"
+
+
+def test_port_validation() -> None:
+    with pytest.raises(ValueError, match="POSTGRES_PORT must be between"):
+        AppConfig(
             postgres_host="localhost",
-            postgres_port=5432,
+            postgres_port=99999,  # Invalid port
             postgres_user="test",
             postgres_password="test",
             postgres_db="test",
             gemini_api_key="test-key",
+            gemini_flash_model="gemini-1.5-flash",
             gemma_api_key="test-gemma-key",
             gemma_model="gemma-3-27b-it",
             grok_api_key="test-grok-key",
@@ -27,60 +60,32 @@ class TestAppConfig(unittest.TestCase):
             tinyurl_api_token="test-tinyurl-token",
         )
 
-        self.assertEqual(config.postgres_host, "localhost")
-        self.assertEqual(config.postgres_port, 5432)
-        self.assertEqual(config.gemini_flash_model, "gemini-flash-latest")
-        self.assertEqual(config.deepseek_model, "deepseek-flash")
-        self.assertEqual(config.deepseek_base_url, "https://api.deepseek.com")
 
-    def test_port_validation(self):
-        """Test that invalid port raises ValueError."""
-        with self.assertRaises(ValueError) as cm:
-            AppConfig(
-                postgres_host="localhost",
-                postgres_port=99999,  # Invalid port
-                postgres_user="test",
-                postgres_password="test",
-                postgres_db="test",
-                gemini_api_key="test-key",
-                gemini_flash_model="gemini-1.5-flash",
-                gemma_api_key="test-gemma-key",
-                gemma_model="gemma-3-27b-it",
-                grok_api_key="test-grok-key",
-                grok_model="grok-beta",
-                deepseek_api_key="test-deepseek-key",
-                discord_token="test-token",
-                sample_jokes_count=5,
-                sample_jokes_coef=1.0,
-                tinyurl_api_token="test-tinyurl-token",
-            )
-        self.assertIn("POSTGRES_PORT must be between", str(cm.exception))
+def test_temperature_validation() -> None:
+    with pytest.raises(ValueError, match="Temperature must be between"):
+        AppConfig(
+            postgres_host="localhost",
+            postgres_port=5432,
+            postgres_user="test",
+            postgres_password="test",
+            postgres_db="test",
+            gemini_api_key="test-key",
+            gemini_flash_model="gemini-1.5-flash",
+            gemma_api_key="test-gemma-key",
+            gemma_model="gemma-3-27b-it",
+            gemini_temperature=3.0,  # Invalid temperature
+            grok_api_key="test-grok-key",
+            grok_model="grok-beta",
+            deepseek_api_key="test-deepseek-key",
+            discord_token="test-token",
+            sample_jokes_count=5,
+            sample_jokes_coef=1.0,
+            tinyurl_api_token="test-tinyurl-token",
+        )
 
-    def test_temperature_validation(self):
-        """Test that invalid temperature raises ValueError."""
-        with self.assertRaises(ValueError) as cm:
-            AppConfig(
-                postgres_host="localhost",
-                postgres_port=5432,
-                postgres_user="test",
-                postgres_password="test",
-                postgres_db="test",
-                gemini_api_key="test-key",
-                gemini_flash_model="gemini-1.5-flash",
-                gemma_api_key="test-gemma-key",
-                gemma_model="gemma-3-27b-it",
-                gemini_temperature=3.0,  # Invalid temperature
-                grok_api_key="test-grok-key",
-                grok_model="grok-beta",
-                deepseek_api_key="test-deepseek-key",
-                discord_token="test-token",
-                sample_jokes_count=5,
-                sample_jokes_coef=1.0,
-                tinyurl_api_token="test-tinyurl-token",
-            )
-        self.assertIn("Temperature must be between", str(cm.exception))
 
-    @patch.dict(
+def test_from_env_method() -> None:
+    with patch.dict(
         os.environ,
         {
             "POSTGRES_HOST": "test-host",
@@ -104,31 +109,25 @@ class TestAppConfig(unittest.TestCase):
             "DEEPSEEK_TEMPERATURE": "0.6",
             "TINYURL_API_TOKEN": "test-tinyurl-token",
         },
-    )
-    def test_from_env_method(self):
-        """Test that BaseSettings automatically loads configuration from environment variables."""
+    ):
         config = AppConfig()
 
-        self.assertEqual(config.postgres_host, "test-host")
-        self.assertEqual(config.postgres_port, 5433)
-        self.assertEqual(config.postgres_user, "test-user")
-        self.assertEqual(config.postgres_password, "test-pass")
-        self.assertEqual(config.postgres_db, "test-db")
-        self.assertEqual(config.gemini_api_key, "test-gemini-key")
-        self.assertEqual(config.gemini_flash_model, "test-flash-model")
-        self.assertEqual(config.gemma_api_key, "test-gemma-key")
-        self.assertEqual(config.gemma_model, "gemma-3-27b-it")
-        self.assertEqual(config.grok_api_key, "test-grok-key")
-        self.assertEqual(config.grok_model, "test-grok-model")
-        self.assertEqual(config.deepseek_api_key, "test-deepseek-key")
-        self.assertEqual(config.deepseek_model, "test-deepseek-model")
-        self.assertEqual(config.discord_token, "test-discord-token")
-        self.assertEqual(config.sample_jokes_count, 10)
-        self.assertEqual(config.sample_jokes_coef, 2.5)
-        self.assertEqual(config.gemini_temperature, 0.8)
-        self.assertEqual(config.grok_temperature, 0.9)
-        self.assertEqual(config.deepseek_temperature, 0.6)
-
-
-if __name__ == "__main__":
-    unittest.main()
+        assert config.postgres_host == "test-host"
+        assert config.postgres_port == 5433
+        assert config.postgres_user == "test-user"
+        assert config.postgres_password == "test-pass"
+        assert config.postgres_db == "test-db"
+        assert config.gemini_api_key == "test-gemini-key"
+        assert config.gemini_flash_model == "test-flash-model"
+        assert config.gemma_api_key == "test-gemma-key"
+        assert config.gemma_model == "gemma-3-27b-it"
+        assert config.grok_api_key == "test-grok-key"
+        assert config.grok_model == "test-grok-model"
+        assert config.deepseek_api_key == "test-deepseek-key"
+        assert config.deepseek_model == "test-deepseek-model"
+        assert config.discord_token == "test-discord-token"
+        assert config.sample_jokes_count == 10
+        assert config.sample_jokes_coef == 2.5
+        assert config.gemini_temperature == 0.8
+        assert config.grok_temperature == 0.9
+        assert config.deepseek_temperature == 0.6

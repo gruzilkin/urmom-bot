@@ -1,17 +1,13 @@
-"""Integration tests for WisdomGenerator with real AI clients."""
+from datetime import UTC, datetime
 
-import os
-import unittest
-from dataclasses import dataclass
-from datetime import datetime, timezone
-
-from dotenv import load_dotenv
+import pytest
 
 from ai_client import AIClient
+from claude_client import ClaudeClient
+from conftest import provider_params
 from conversation_formatter import ConversationFormatter
 from conversation_graph import ConversationMessage
-from gemma_client import GemmaClient
-from grok_client import GrokClient
+from fake_store import FakeStore
 from language_detector import LanguageDetector
 from memory_manager import MemoryManager
 from null_redis_cache import NullRedisCache
@@ -20,148 +16,82 @@ from request_context import RequestContextBuilder
 from request_helpers import make_request, utc_store
 from research_handoff import ResearchHandoffService
 from response_summarizer import ResponseSummarizer
-from test_store import TestStore
 from wisdom_generator import WisdomGenerator
 
-load_dotenv()
+
+@pytest.fixture
+def store() -> FakeStore:
+    return FakeStore()
 
 
-@dataclass(frozen=True)
-class WisdomClientProfile:
-    """Container for wisdom generator client configuration."""
+@pytest.fixture
+def generator(
+    ai_client: AIClient, claude_haiku_client: ClaudeClient, store: FakeStore, telemetry: NullTelemetry
+) -> WisdomGenerator:
+    user_resolver = store.user_resolver
+    conversation_formatter = ConversationFormatter(user_resolver, utc_store())
+    memory_manager = MemoryManager(
+        telemetry=telemetry,
+        store=store,
+        summary_client=claude_haiku_client,
+        alias_client=claude_haiku_client,
+        merge_client=claude_haiku_client,
+        user_resolver=user_resolver,
+        redis_cache=NullRedisCache(),
+    )
+    return WisdomGenerator(
+        ai_client=ai_client,
+        language_detector=LanguageDetector(ai_client=claude_haiku_client, telemetry=telemetry),
+        conversation_formatter=conversation_formatter,
+        response_summarizer=ResponseSummarizer(claude_haiku_client, telemetry),
+        context_builder=RequestContextBuilder(
+            conversation_formatter,
+            memory_manager,
+            ResearchHandoffService(NullRedisCache(), telemetry),
+            telemetry,
+        ),
+        telemetry=telemetry,
+    )
 
-    name: str
-    client: object
 
+@pytest.mark.parametrize("ai_client", provider_params("grok", "gemini"), indirect=True)
+async def test_generate_wisdom_with_conversation_context(generator: WisdomGenerator, store: FakeStore) -> None:
+    """Test generating wisdom with realistic physicist conversation from FakeStore."""
+    start_date = datetime(1905, 3, 3, 9, 15, tzinfo=UTC)
+    end_date = datetime(1905, 3, 3, 9, 45, tzinfo=UTC)
 
-class TestWisdomGeneratorIntegration(unittest.IsolatedAsyncioTestCase):
-    """Integration tests for WisdomGenerator with real AI clients."""
+    physics_messages = [msg for msg in store._messages if start_date <= msg.timestamp <= end_date][:5]
 
-    def setUp(self) -> None:
-        self.telemetry = NullTelemetry()
-        self.profiles: list[WisdomClientProfile] = []
-
-        enable_paid_tests = os.getenv("ENABLE_PAID_TESTS", "").lower() == "true"
-
-        gemma_api_key = os.getenv("GEMMA_API_KEY")
-        gemma_model = os.getenv("GEMMA_MODEL")
-        if not gemma_api_key:
-            self.skipTest("GEMMA_API_KEY environment variable not set")
-        if not gemma_model:
-            self.skipTest("GEMMA_MODEL environment variable not set")
-
-        self.gemma_client = GemmaClient(
-            api_key=gemma_api_key,
-            model_name=gemma_model,
-            telemetry=self.telemetry,
+    conversation_messages = [
+        ConversationMessage(
+            message_id=msg.message_id,
+            guild_id=msg.guild_id,
+            author_id=msg.user_id,
+            content=msg.message_text,
+            timestamp=msg.timestamp,
+            mentioned_user_ids=[],
         )
+        for msg in physics_messages
+    ]
 
-        self.language_detector = LanguageDetector(
-            ai_client=self.gemma_client,
-            telemetry=self.telemetry,
-        )
+    trigger_message = make_request(
+        "God does not play dice with the universe",
+        author_id=store._messages[0].user_id,
+        guild_id=store.physics_guild_id,
+    )
 
-        self.response_summarizer = ResponseSummarizer(
-            self.gemma_client,
-            self.telemetry,
-        )
+    async def mock_conversation_fetcher() -> list[ConversationMessage]:
+        return conversation_messages
 
-        if enable_paid_tests:
-            grok_api_key = os.getenv("GROK_API_KEY")
-            grok_model = os.getenv("GROK_MODEL")
-            if grok_api_key and grok_model:
-                grok_client = GrokClient(
-                    api_key=grok_api_key,
-                    model_name=grok_model,
-                    temperature=0.7,
-                    telemetry=self.telemetry,
-                )
-                self.profiles.append(WisdomClientProfile(name="grok", client=grok_client))
+    result = await generator.generate_wisdom(
+        trigger_message=trigger_message,
+        conversation_fetcher=mock_conversation_fetcher,
+    )
 
-        if not self.profiles:
-            self.skipTest("No wisdom generator AI clients configured for integration tests")
-
-        print(f"\n=== Running tests with {len(self.profiles)} profile(s): {[p.name for p in self.profiles]} ===")
-
-        self.test_store = TestStore()
-        self.mock_user_resolver = self.test_store.user_resolver
-
-        self.memory_manager = MemoryManager(
-            telemetry=self.telemetry,
-            store=self.test_store,
-            summary_client=self.gemma_client,
-            alias_client=self.gemma_client,
-            merge_client=self.gemma_client,
-            user_resolver=self.mock_user_resolver,
-            redis_cache=NullRedisCache(),
-        )
-
-        self.conversation_formatter = ConversationFormatter(self.mock_user_resolver, utc_store())
-
-    def _build_wisdom_generator(self, ai_client: AIClient) -> WisdomGenerator:
-        """Build a WisdomGenerator with the given AI client."""
-        return WisdomGenerator(
-            ai_client=ai_client,
-            language_detector=self.language_detector,
-            conversation_formatter=self.conversation_formatter,
-            response_summarizer=self.response_summarizer,
-            context_builder=RequestContextBuilder(
-                self.conversation_formatter,
-                self.memory_manager,
-                ResearchHandoffService(NullRedisCache(), self.telemetry),
-                self.telemetry,
-            ),
-            telemetry=self.telemetry,
-        )
-
-    async def test_generate_wisdom_with_conversation_context(self) -> None:
-        """Test generating wisdom with realistic physicist conversation from TestStore."""
-        start_date = datetime(1905, 3, 3, 9, 15, tzinfo=timezone.utc)
-        end_date = datetime(1905, 3, 3, 9, 45, tzinfo=timezone.utc)
-
-        physics_messages = [msg for msg in self.test_store._messages if start_date <= msg.timestamp <= end_date][:5]
-
-        conversation_messages = [
-            ConversationMessage(
-                message_id=msg.message_id,
-                guild_id=msg.guild_id,
-                author_id=msg.user_id,
-                content=msg.message_text,
-                timestamp=msg.timestamp,
-                mentioned_user_ids=[],
-            )
-            for msg in physics_messages
-        ]
-
-        trigger_message = make_request(
-            "God does not play dice with the universe",
-            author_id=self.test_store._messages[0].user_id,
-            guild_id=self.test_store.physics_guild_id,
-        )
-
-        async def mock_conversation_fetcher():
-            return conversation_messages
-
-        for profile in self.profiles:
-            with self.subTest(profile=profile.name):
-                generator = self._build_wisdom_generator(profile.client)
-                result = await generator.generate_wisdom(
-                    trigger_message=trigger_message,
-                    conversation_fetcher=mock_conversation_fetcher,
-                )
-
-                self.assertIsInstance(result, str)
-                self.assertGreater(len(result), 0)
-                result_lower = result.lower()
-                context_mentioned = any(
-                    term in result_lower for term in ["quantum", "photoelectric", "einstein", "planck", "physics"]
-                )
-                self.assertTrue(
-                    context_mentioned or len(result) > 50,
-                    f"Wisdom should reference physics conversation context: {result}",
-                )
-                print(f"[{profile.name}] Generated wisdom from physicist chat: {result}")
-
-
-if __name__ == "__main__":
-    unittest.main()
+    assert isinstance(result, str)
+    assert len(result) > 0
+    result_lower = result.lower()
+    context_mentioned = any(
+        term in result_lower for term in ["quantum", "photoelectric", "einstein", "planck", "physics"]
+    )
+    assert context_mentioned or len(result) > 50, f"Wisdom should reference physics conversation context: {result}"

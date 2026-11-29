@@ -1,297 +1,258 @@
-"""
-Unit tests for the AttachmentProcessor.
-"""
+from unittest.mock import AsyncMock, Mock, patch
 
-import unittest
-from unittest.mock import Mock, AsyncMock, patch
+import pytest
 
-from attachment_processor import AttachmentProcessor, AttachmentData
 from ai_client import AIClient
+from attachment_processor import AttachmentData, AttachmentProcessor
 from null_redis_cache import NullRedisCache
 from null_telemetry import NullTelemetry
 
 
-class TestAttachmentProcessorUnit(unittest.IsolatedAsyncioTestCase):
-    """Unit tests for AttachmentProcessor."""
+@pytest.fixture
+def mock_ai_client() -> AsyncMock:
+    return AsyncMock(spec=AIClient)
 
-    def setUp(self):
-        """Set up test dependencies."""
-        self.telemetry = NullTelemetry()
-        self.mock_ai_client = AsyncMock(spec=AIClient)
-        self.mock_goose = Mock()
-        self.redis_cache = NullRedisCache()
-        self.attachment_processor = AttachmentProcessor(
-            ai_client=self.mock_ai_client,
-            telemetry=self.telemetry,
-            redis_cache=self.redis_cache,
-            max_file_size_mb=1,  # 1MB for easier testing
-            goose=self.mock_goose,
-        )
 
-    def create_mock_attachment(self, filename, content_type, size, url, attachment_id=1):
-        """Helper to create a mock discord.Attachment."""
-        attachment = Mock()
-        attachment.filename = filename
-        attachment.content_type = content_type
-        attachment.size = size
-        attachment.url = url
-        attachment.id = attachment_id
-        return attachment
+@pytest.fixture
+def mock_goose() -> Mock:
+    return Mock()
 
-    def test_initialization(self):
-        """Test that max_file_size_bytes is correctly calculated."""
-        self.assertEqual(self.attachment_processor.max_file_size_bytes, 1 * 1024 * 1024)
-        # Test with a different value
-        processor_5mb = AttachmentProcessor(
-            self.mock_ai_client, self.telemetry, redis_cache=self.redis_cache, max_file_size_mb=5
-        )
-        self.assertEqual(processor_5mb.max_file_size_bytes, 5 * 1024 * 1024)
 
-    def test_is_supported_image(self):
-        """Test the is_supported_image method with various scenarios using subtests."""
-        scenarios = [
-            ("Supported type, size within limit", "image/png", 500 * 1024, True),
-            (
-                "Supported type, size at exact limit",
-                "image/jpeg",
-                1 * 1024 * 1024,
-                True,
-            ),
-            (
-                "Supported type, size over limit",
-                "image/gif",
-                1 * 1024 * 1024 + 1,
-                False,
-            ),
-            (
-                "Unsupported type, size within limit",
-                "application/pdf",
-                500 * 1024,
-                False,
-            ),
-        ]
+@pytest.fixture
+def redis_cache() -> NullRedisCache:
+    return NullRedisCache()
 
-        for name, content_type, size, expected in scenarios:
-            with self.subTest(msg=name):
-                attachment = self.create_mock_attachment("testfile", content_type, size, "url")
-                self.assertEqual(self.attachment_processor._is_supported_image(attachment), expected)
 
-    @patch("aiohttp.ClientSession.get")
-    async def test_download_attachment_success(self, mock_get):
-        """Test successful download of a supported attachment."""
-        # Arrange
-        mock_response = AsyncMock()
-        mock_response.status = 200
-        mock_response.read.return_value = b"test_image_data"
+@pytest.fixture
+def attachment_processor(
+    mock_ai_client: AsyncMock, mock_goose: Mock, redis_cache: NullRedisCache, telemetry: NullTelemetry
+) -> AttachmentProcessor:
+    return AttachmentProcessor(
+        ai_client=mock_ai_client,
+        telemetry=telemetry,
+        redis_cache=redis_cache,
+        max_file_size_mb=1,  # 1MB for easier testing
+        goose=mock_goose,
+    )
+
+
+def create_mock_attachment(filename: str, content_type: str, size: int, url: str, attachment_id: int = 1) -> Mock:
+    attachment = Mock()
+    attachment.filename = filename
+    attachment.content_type = content_type
+    attachment.size = size
+    attachment.url = url
+    attachment.id = attachment_id
+    return attachment
+
+
+def test_initialization(
+    attachment_processor: AttachmentProcessor,
+    mock_ai_client: AsyncMock,
+    redis_cache: NullRedisCache,
+    telemetry: NullTelemetry,
+) -> None:
+    assert attachment_processor.max_file_size_bytes == 1 * 1024 * 1024
+    # Test with a different value
+    processor_5mb = AttachmentProcessor(mock_ai_client, telemetry, redis_cache=redis_cache, max_file_size_mb=5)
+    assert processor_5mb.max_file_size_bytes == 5 * 1024 * 1024
+
+
+@pytest.mark.parametrize(
+    ("content_type", "size", "expected"),
+    [
+        pytest.param("image/png", 500 * 1024, True, id="supported-within-limit"),
+        pytest.param("image/jpeg", 1 * 1024 * 1024, True, id="supported-at-limit"),
+        pytest.param("image/gif", 1 * 1024 * 1024 + 1, False, id="supported-over-limit"),
+        pytest.param("application/pdf", 500 * 1024, False, id="unsupported-within-limit"),
+    ],
+)
+def test_is_supported_image(
+    attachment_processor: AttachmentProcessor, content_type: str, size: int, expected: bool
+) -> None:
+    attachment = create_mock_attachment("testfile", content_type, size, "url")
+    assert attachment_processor._is_supported_image(attachment) == expected
+
+
+async def test_download_attachment_success(attachment_processor: AttachmentProcessor) -> None:
+    mock_response = AsyncMock()
+    mock_response.status = 200
+    mock_response.read.return_value = b"test_image_data"
+
+    attachment = create_mock_attachment("test.png", "image/png", 500, "http://example.com/test.png")
+
+    with patch("aiohttp.ClientSession.get") as mock_get:
         mock_get.return_value.__aenter__.return_value = mock_response
+        result = await attachment_processor._download_attachment(attachment)
 
-        attachment = self.create_mock_attachment("test.png", "image/png", 500, "http://example.com/test.png")
+    assert result is not None
+    assert result.binary_data == b"test_image_data"
+    assert result.mime_type == "image/png"
+    assert result.filename == "test.png"
 
-        # Act
-        result = await self.attachment_processor._download_attachment(attachment)
 
-        # Assert
-        self.assertIsNotNone(result)
-        self.assertEqual(result.binary_data, b"test_image_data")
-        self.assertEqual(result.mime_type, "image/png")
-        self.assertEqual(result.filename, "test.png")
+async def test_download_attachment_http_error(attachment_processor: AttachmentProcessor) -> None:
+    mock_response = AsyncMock()
+    mock_response.status = 404
 
-    @patch("aiohttp.ClientSession.get")
-    async def test_download_attachment_http_error(self, mock_get):
-        """Test download failure on HTTP error."""
-        # Arrange
-        mock_response = AsyncMock()
-        mock_response.status = 404
+    attachment = create_mock_attachment("test.png", "image/png", 500, "http://example.com/notfound.png")
+
+    with patch("aiohttp.ClientSession.get") as mock_get:
         mock_get.return_value.__aenter__.return_value = mock_response
+        result = await attachment_processor._download_attachment(attachment)
 
-        attachment = self.create_mock_attachment("test.png", "image/png", 500, "http://example.com/notfound.png")
-
-        # Act
-        result = await self.attachment_processor._download_attachment(attachment)
-
-        # Assert
-        self.assertIsNone(result)
-
-    async def test_download_attachment_unsupported(self):
-        """Test that unsupported attachments are not downloaded."""
-        attachment = self.create_mock_attachment("test.pdf", "application/pdf", 500, "http://example.com/test.pdf")
-
-        with patch.object(self.attachment_processor, "_download_from_url", new_callable=AsyncMock) as mock_download:
-            result = await self.attachment_processor._download_attachment(attachment)
-            self.assertIsNone(result)
-            mock_download.assert_not_called()
-
-    async def test_analyze_image_success(self):
-        """Test successful image analysis."""
-        # Arrange
-        attachment_data = AttachmentData(b"data", "image/png", "test.png", 4)
-        self.mock_ai_client.generate_content.return_value = "A detailed description of the image."
-
-        # Act
-        description = await self.attachment_processor._analyze_image(attachment_data)
-
-        # Assert
-        self.assertEqual(description, "A detailed description of the image.")
-        self.mock_ai_client.generate_content.assert_called_once()
-
-    async def test_analyze_image_failure(self):
-        """Test that exceptions from the AI client are propagated."""
-        # Arrange
-        attachment_data = AttachmentData(b"data", "image/png", "test.png", 4)
-        self.mock_ai_client.generate_content.side_effect = Exception("AI client failed")
-
-        # Act & Assert
-        with self.assertRaises(Exception) as context:
-            await self.attachment_processor._analyze_image(attachment_data)
-        self.assertTrue("AI client failed" in str(context.exception))
-
-    async def test_extract_article_success(self):
-        """Test successful article extraction."""
-        # Arrange
-        mock_article = Mock()
-        mock_article.cleaned_text = "This is the article content."
-        self.mock_goose.extract.return_value = mock_article
-
-        url = "http://example.com/article"
-
-        # Act
-        content = await self.attachment_processor._extract_article(url)
-
-        # Assert
-        self.assertEqual(content, "This is the article content.")
-        self.mock_goose.extract.assert_called_once_with(url=url)
-
-    async def test_extract_article_failure(self):
-        """Test that an empty string is returned on extraction failure."""
-        # Arrange
-        self.mock_goose.extract.side_effect = Exception("Goose failed")
-        url = "http://example.com/failing-article"
-
-        # Act
-        content = await self.attachment_processor._extract_article(url)
-
-        # Assert
-        self.assertEqual(content, "")
-
-    async def test_extract_article_caching(self):
-        """Test that article extraction is cached via Redis."""
-        # Arrange
-        mock_article = Mock()
-        mock_article.cleaned_text = "Article content"
-        self.mock_goose.extract.return_value = mock_article
-        url = "http://example.com/cached-article"
-
-        # Act
-        result1 = await self.attachment_processor._extract_article(url)
-        result2 = await self.attachment_processor._extract_article(url)
-
-        # Assert
-        self.assertEqual(result1, "Article content")
-        self.assertEqual(result2, "Article content")
-        # goose.extract should only be called once due to caching
-        self.mock_goose.extract.assert_called_once_with(url=url)
-
-    async def test_process_all_content_mixed(self):
-        """Test processing a mix of attachments and embeds."""
-        # Arrange
-        # Mock attachment processing
-        mock_attachment = self.create_mock_attachment("test.png", "image/png", 500, "http://example.com/test.png")
-        with patch.object(self.attachment_processor, "_download_attachment", new_callable=AsyncMock) as mock_download:
-            mock_download.return_value = AttachmentData(b"data", "image/png", "test.png", 4)
-
-            with patch.object(self.attachment_processor, "_analyze_image", new_callable=AsyncMock) as mock_analyze:
-                mock_analyze.return_value = "Image description"
-
-                # Mock embed processing
-                mock_embed = Mock()
-                mock_embed.url = "http://example.com/article"
-                with patch.object(
-                    self.attachment_processor, "_extract_article", new_callable=AsyncMock
-                ) as mock_extract:
-                    mock_extract.return_value = "Article content"
-
-                    # Act
-                    result = await self.attachment_processor.process_all_content(
-                        attachments=[mock_attachment], embeds=[mock_embed]
-                    )
-
-        # Assert
-        expected_result = (
-            "<embeddings>"
-            '<embedding type="article" url="http://example.com/article">Article content</embedding>'
-            '<embedding type="image" filename="test.png">Image description</embedding>'
-            "</embeddings>"
-        )
-        self.assertEqual(result, expected_result)
-
-    async def test_process_all_content_empty(self):
-        """Test processing with no attachments or embeds."""
-        result = await self.attachment_processor.process_all_content([], [])
-        self.assertEqual(result, "")
-
-    async def test_processed_attachment_cache_hit_subsequent_calls(self):
-        """Test that subsequent calls to process_attachments use Redis cache."""
-        # Arrange
-        attachment = self.create_mock_attachment(
-            "test.png", "image/png", 1024 * 600, "http://example.com/test.png", attachment_id=42
-        )
-
-        with patch.object(self.attachment_processor, "_download_attachment", new_callable=AsyncMock) as mock_download:
-            mock_download.return_value = AttachmentData(b"test_image_data" * 150, "image/png", "test.png", 1350)
-
-            with patch.object(self.attachment_processor, "_analyze_image", new_callable=AsyncMock) as mock_analyze:
-                mock_analyze.return_value = "Detailed image analysis"
-
-                # Act - First call
-                result1 = await self.attachment_processor._process_attachments([attachment])
-
-                # Act - Second call (should use cache)
-                result2 = await self.attachment_processor._process_attachments([attachment])
-
-                # Assert
-                self.assertEqual(result1, result2)
-                self.assertEqual(len(result1), 1)
-                self.assertEqual(len(result2), 1)
-
-                # Verify methods were only called once (first call)
-                mock_download.assert_called_once_with(attachment)
-                mock_analyze.assert_called_once()
-
-    async def test_processed_attachment_cache_failed_operations_not_cached(self):
-        """Test that failed operations do not populate cache."""
-        # Arrange
-        attachment = self.create_mock_attachment(
-            "test.png", "image/png", 1024 * 700, "http://example.com/test.png", attachment_id=99
-        )
-
-        with patch.object(self.attachment_processor, "_download_attachment", new_callable=AsyncMock) as mock_download:
-            # First call fails
-            mock_download.side_effect = Exception("Download failed")
-
-            # Act - First call should fail
-            result1 = await self.attachment_processor._process_attachments([attachment])
-
-            # Assert - No results due to failure
-            self.assertEqual(len(result1), 0)
-
-            # Arrange - Second call succeeds
-            mock_download.side_effect = None
-            mock_download.return_value = AttachmentData(b"recovered_image" * 180, "image/png", "test.png", 1620)
-
-            with patch.object(self.attachment_processor, "_analyze_image", new_callable=AsyncMock) as mock_analyze:
-                mock_analyze.return_value = "Recovery analysis"
-
-                # Act - Second call should succeed and not use cache
-                result2 = await self.attachment_processor._process_attachments([attachment])
-
-                # Assert
-                self.assertEqual(len(result2), 1)
-                self.assertIn("Recovery analysis", result2[0])
-
-                # Verify download was called again (not cached)
-                self.assertEqual(mock_download.call_count, 2)
-                mock_analyze.assert_called_once()
+    assert result is None
 
 
-if __name__ == "__main__":
-    unittest.main()
+async def test_download_attachment_unsupported(attachment_processor: AttachmentProcessor) -> None:
+    attachment = create_mock_attachment("test.pdf", "application/pdf", 500, "http://example.com/test.pdf")
+
+    with patch.object(attachment_processor, "_download_from_url", new_callable=AsyncMock) as mock_download:
+        result = await attachment_processor._download_attachment(attachment)
+        assert result is None
+        mock_download.assert_not_called()
+
+
+async def test_analyze_image_success(attachment_processor: AttachmentProcessor, mock_ai_client: AsyncMock) -> None:
+    attachment_data = AttachmentData(b"data", "image/png", "test.png", 4)
+    mock_ai_client.generate_content.return_value = "A detailed description of the image."
+
+    description = await attachment_processor._analyze_image(attachment_data)
+
+    assert description == "A detailed description of the image."
+    mock_ai_client.generate_content.assert_called_once()
+
+
+async def test_analyze_image_failure(attachment_processor: AttachmentProcessor, mock_ai_client: AsyncMock) -> None:
+    attachment_data = AttachmentData(b"data", "image/png", "test.png", 4)
+    mock_ai_client.generate_content.side_effect = Exception("AI client failed")
+
+    with pytest.raises(Exception) as exc_info:
+        await attachment_processor._analyze_image(attachment_data)
+
+    assert "AI client failed" in str(exc_info.value)
+
+
+async def test_extract_article_success(attachment_processor: AttachmentProcessor, mock_goose: Mock) -> None:
+    mock_article = Mock()
+    mock_article.cleaned_text = "This is the article content."
+    mock_goose.extract.return_value = mock_article
+
+    url = "http://example.com/article"
+
+    content = await attachment_processor._extract_article(url)
+
+    assert content == "This is the article content."
+    mock_goose.extract.assert_called_once_with(url=url)
+
+
+async def test_extract_article_failure(attachment_processor: AttachmentProcessor, mock_goose: Mock) -> None:
+    mock_goose.extract.side_effect = Exception("Goose failed")
+    url = "http://example.com/failing-article"
+
+    content = await attachment_processor._extract_article(url)
+
+    assert content == ""
+
+
+async def test_extract_article_caching(attachment_processor: AttachmentProcessor, mock_goose: Mock) -> None:
+    mock_article = Mock()
+    mock_article.cleaned_text = "Article content"
+    mock_goose.extract.return_value = mock_article
+    url = "http://example.com/cached-article"
+
+    result1 = await attachment_processor._extract_article(url)
+    result2 = await attachment_processor._extract_article(url)
+
+    assert result1 == "Article content"
+    assert result2 == "Article content"
+    # goose.extract should only be called once due to caching
+    mock_goose.extract.assert_called_once_with(url=url)
+
+
+async def test_process_all_content_mixed(attachment_processor: AttachmentProcessor) -> None:
+    # Mock attachment processing
+    mock_attachment = create_mock_attachment("test.png", "image/png", 500, "http://example.com/test.png")
+    with patch.object(attachment_processor, "_download_attachment", new_callable=AsyncMock) as mock_download:
+        mock_download.return_value = AttachmentData(b"data", "image/png", "test.png", 4)
+
+        with patch.object(attachment_processor, "_analyze_image", new_callable=AsyncMock) as mock_analyze:
+            mock_analyze.return_value = "Image description"
+
+            # Mock embed processing
+            mock_embed = Mock()
+            mock_embed.url = "http://example.com/article"
+            with patch.object(attachment_processor, "_extract_article", new_callable=AsyncMock) as mock_extract:
+                mock_extract.return_value = "Article content"
+
+                result = await attachment_processor.process_all_content(
+                    attachments=[mock_attachment], embeds=[mock_embed]
+                )
+
+    expected_result = (
+        "<embeddings>"
+        '<embedding type="article" url="http://example.com/article">Article content</embedding>'
+        '<embedding type="image" filename="test.png">Image description</embedding>'
+        "</embeddings>"
+    )
+    assert result == expected_result
+
+
+async def test_process_all_content_empty(attachment_processor: AttachmentProcessor) -> None:
+    result = await attachment_processor.process_all_content([], [])
+    assert result == ""
+
+
+async def test_processed_attachment_cache_hit_subsequent_calls(attachment_processor: AttachmentProcessor) -> None:
+    attachment = create_mock_attachment(
+        "test.png", "image/png", 1024 * 600, "http://example.com/test.png", attachment_id=42
+    )
+
+    with patch.object(attachment_processor, "_download_attachment", new_callable=AsyncMock) as mock_download:
+        mock_download.return_value = AttachmentData(b"test_image_data" * 150, "image/png", "test.png", 1350)
+
+        with patch.object(attachment_processor, "_analyze_image", new_callable=AsyncMock) as mock_analyze:
+            mock_analyze.return_value = "Detailed image analysis"
+
+            result1 = await attachment_processor._process_attachments([attachment])
+
+            result2 = await attachment_processor._process_attachments([attachment])
+
+            assert result1 == result2
+            assert len(result1) == 1
+            assert len(result2) == 1
+
+            # Verify methods were only called once (first call)
+            mock_download.assert_called_once_with(attachment)
+            mock_analyze.assert_called_once()
+
+
+async def test_processed_attachment_cache_failed_operations_not_cached(
+    attachment_processor: AttachmentProcessor,
+) -> None:
+    attachment = create_mock_attachment(
+        "test.png", "image/png", 1024 * 700, "http://example.com/test.png", attachment_id=99
+    )
+
+    with patch.object(attachment_processor, "_download_attachment", new_callable=AsyncMock) as mock_download:
+        # First call fails
+        mock_download.side_effect = Exception("Download failed")
+
+        result1 = await attachment_processor._process_attachments([attachment])
+
+        assert len(result1) == 0
+
+        mock_download.side_effect = None
+        mock_download.return_value = AttachmentData(b"recovered_image" * 180, "image/png", "test.png", 1620)
+
+        with patch.object(attachment_processor, "_analyze_image", new_callable=AsyncMock) as mock_analyze:
+            mock_analyze.return_value = "Recovery analysis"
+
+            result2 = await attachment_processor._process_attachments([attachment])
+
+            assert len(result2) == 1
+            assert "Recovery analysis" in result2[0]
+
+            # Verify download was called again (not cached)
+            assert mock_download.call_count == 2
+            mock_analyze.assert_called_once()

@@ -1,123 +1,71 @@
-"""
-Integration tests for the AttachmentProcessor.
-
-These tests verify that the AttachmentProcessor can correctly download and process
-real-world image and article content from URLs across multiple AI client profiles.
-"""
-
-import os
-import unittest
-from dataclasses import dataclass
 from unittest.mock import Mock
 
-from dotenv import load_dotenv
+import pytest
 
+from ai_client import AIClient
 from attachment_processor import AttachmentProcessor
-from gemma_client import GemmaClient
+from conftest import provider_params
 from null_redis_cache import NullRedisCache
 from null_telemetry import NullTelemetry
-
-load_dotenv()
-
-
-@dataclass(frozen=True)
-class ProcessorProfile:
-    """Container for attachment processor instance and metadata."""
-
-    name: str
-    processor: AttachmentProcessor
+from request_helpers import unused_ai_client
 
 
-class TestAttachmentProcessorIntegration(unittest.IsolatedAsyncioTestCase):
-    """Integration tests for AttachmentProcessor using live URLs."""
-
-    async def asyncSetUp(self):
-        """Configure processor profiles mirroring production model choices."""
-        self.telemetry = NullTelemetry()
-        self.profiles: list[ProcessorProfile] = []
-
-        gemma_api_key = os.getenv("GEMMA_API_KEY")
-        gemma_model = os.getenv("GEMMA_MODEL")
-
-        if gemma_api_key and gemma_model:
-            gemma_client = GemmaClient(
-                api_key=gemma_api_key,
-                model_name=gemma_model,
-                telemetry=self.telemetry,
-            )
-            self.profiles.append(
-                ProcessorProfile(
-                    name="gemma",
-                    processor=AttachmentProcessor(
-                        ai_client=gemma_client,
-                        telemetry=self.telemetry,
-                        redis_cache=NullRedisCache(),
-                        max_file_size_mb=20,
-                    ),
-                )
-            )
-
-        if not self.profiles:
-            self.skipTest("No attachment processor profiles configured; ensure Gemma credentials are set.")
-
-    async def test_process_image_attachment_from_url(self):
-        """Test processing a real image from a URL."""
-        image_url = "https://upload.wikimedia.org/wikipedia/commons/thumb/c/c2/2018_Shibuya_Crossing.jpg/1024px-2018_Shibuya_Crossing.jpg"
-
-        for profile in self.profiles:
-            with self.subTest(profile=profile.name):
-                mock_attachment = Mock()
-                mock_attachment.filename = "2018_Shibuya_Crossing.jpg"
-                mock_attachment.content_type = "image/jpeg"
-                mock_attachment.size = 5 * 1024 * 1024
-                mock_attachment.url = image_url
-                mock_attachment.id = f"{profile.name}_image"
-
-                embeddings = await profile.processor._process_attachments([mock_attachment])
-
-                self.assertEqual(len(embeddings), 1)
-                embedding_text = embeddings[0]
-                self.assertTrue(embedding_text.startswith('<embedding type="image"'))
-                self.assertIn('filename="2018_Shibuya_Crossing.jpg"', embedding_text)
-                self.assertTrue(embedding_text.endswith("</embedding>"))
-
-                description = embedding_text.split(">", 1)[1].rsplit("<", 1)[0].lower()
-                self.assertGreater(len(description), 100, "Description should be substantial.")
-
-    async def test_process_article_embed_from_url(self):
-        """Test processing a real article from a URL."""
-        article_url = "https://en.wikipedia.org/wiki/Tokyo"
-
-        for profile in self.profiles:
-            with self.subTest(profile=profile.name):
-                mock_embed = Mock()
-                mock_embed.url = article_url
-
-                embeddings = await profile.processor._process_embeds([mock_embed])
-
-                self.assertEqual(len(embeddings), 1)
-                embedding_text = embeddings[0]
-                self.assertTrue(embedding_text.startswith('<embedding type="article"'))
-                self.assertIn(f'url="{article_url}"', embedding_text)
-                self.assertTrue(embedding_text.endswith("</embedding>"))
-
-                article_content = embedding_text.split(">", 1)[1].rsplit("<", 1)[0].lower()
-                self.assertGreater(len(article_content), 1000, "Article content should be substantial.")
-                keywords = [
-                    "tokyo",
-                    "capital",
-                    "japan",
-                    "emperor",
-                    "government",
-                    "population",
-                ]
-                found_keywords = [kw for kw in keywords if kw in article_content]
-                self.assertGreaterEqual(
-                    len(found_keywords),
-                    4,
-                    f"Expected to find at least 4 keywords, but found: {found_keywords}",
-                )
+def build_processor(ai_client: AIClient, telemetry: NullTelemetry) -> AttachmentProcessor:
+    return AttachmentProcessor(
+        ai_client=ai_client, telemetry=telemetry, redis_cache=NullRedisCache(), max_file_size_mb=20
+    )
 
 
-if __name__ == "__main__":
-    unittest.main()
+@pytest.fixture
+def attachment_processor(ai_client: AIClient, telemetry: NullTelemetry) -> AttachmentProcessor:
+    return build_processor(ai_client, telemetry)
+
+
+@pytest.fixture
+def article_processor(telemetry: NullTelemetry) -> AttachmentProcessor:
+    return build_processor(unused_ai_client("article extraction must not call the AI"), telemetry)
+
+
+@pytest.mark.parametrize("ai_client", provider_params("codex-luna", "gemma"), indirect=True)
+async def test_process_image_attachment_from_url(attachment_processor: AttachmentProcessor) -> None:
+    image_url = (
+        "https://upload.wikimedia.org/wikipedia/commons/thumb/c/c2/"
+        "2018_Shibuya_Crossing.jpg/1280px-2018_Shibuya_Crossing.jpg"
+    )
+    mock_attachment = Mock()
+    mock_attachment.filename = "2018_Shibuya_Crossing.jpg"
+    mock_attachment.content_type = "image/jpeg"
+    mock_attachment.size = 5 * 1024 * 1024
+    mock_attachment.url = image_url
+    mock_attachment.id = "shibuya_image"
+
+    embeddings = await attachment_processor._process_attachments([mock_attachment])
+
+    assert len(embeddings) == 1
+    embedding_text = embeddings[0]
+    assert embedding_text.startswith('<embedding type="image"')
+    assert 'filename="2018_Shibuya_Crossing.jpg"' in embedding_text
+    assert embedding_text.endswith("</embedding>")
+
+    description = embedding_text.split(">", 1)[1].rsplit("<", 1)[0].lower()
+    assert len(description) > 100, "Description should be substantial."
+
+
+async def test_process_article_embed_from_url(article_processor: AttachmentProcessor) -> None:
+    article_url = "https://en.wikipedia.org/wiki/Tokyo"
+    mock_embed = Mock()
+    mock_embed.url = article_url
+
+    embeddings = await article_processor._process_embeds([mock_embed])
+
+    assert len(embeddings) == 1
+    embedding_text = embeddings[0]
+    assert embedding_text.startswith('<embedding type="article"')
+    assert f'url="{article_url}"' in embedding_text
+    assert embedding_text.endswith("</embedding>")
+
+    article_content = embedding_text.split(">", 1)[1].rsplit("<", 1)[0].lower()
+    assert len(article_content) > 1000, "Article content should be substantial."
+    keywords = ["tokyo", "capital", "japan", "emperor", "government", "population"]
+    found_keywords = [kw for kw in keywords if kw in article_content]
+    assert len(found_keywords) >= 4, f"Expected to find at least 4 keywords, but found: {found_keywords}"

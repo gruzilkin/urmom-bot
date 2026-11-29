@@ -10,28 +10,37 @@ urmom-bot is a Discord bot that generates AI-powered "ur mom" jokes, country-spe
 
 ### Environment Setup
 1. Activate virtual environment: `source .venv/bin/activate`
-2. Install dependencies: `pip install -r requirements.txt`
+2. Install dependencies: `pip install -r bot/requirements-dev.txt` (runtime deps plus pytest)
 
 ## Testing
 
-### Unit Tests
-Run unit tests only (excludes integration tests):
-```bash
-source .venv/bin/activate && PYTHONPATH=bot/src:bot/tests python -m unittest discover -s bot/tests/unit -p "*test*.py" -v
-```
+pytest, configured in `pyproject.toml`; run from the repo root.
 
-### Integration Tests
-Run integration tests (requires API keys):
 ```bash
-source .venv/bin/activate && PYTHONPATH=bot/src:bot/tests python -m unittest discover -s bot/tests/integration -p "*test*.py" -v
+source .venv/bin/activate && python -m pytest -m "not integration"   # unit tests only, offline, fast
+source .venv/bin/activate && python -m pytest                         # unit + light Claude/Codex models (claude-haiku, codex-luna)
+source .venv/bin/activate && python -m pytest -m claude               # one provider
+source .venv/bin/activate && python -m pytest --run-paid              # also metered providers (gemini, jev, grok, deepseek)
+source .venv/bin/activate && python -m pytest --run-heavy             # also heavy subscription models (Opus, gpt-6-astra)
+source .venv/bin/activate && python -m pytest --run-gemma             # also Gemma (free but slow and flaky)
 ```
 
 ### Test Structure
-- Unit tests: `bot/tests/unit/`
-- Integration tests: `bot/tests/integration/`
-- Testing framework: `unittest.IsolatedAsyncioTestCase` for async code
+- Unit tests: `bot/tests/unit/`; integration tests: `bot/tests/integration/` (auto-marked `integration`)
+- Native pytest functions and fixtures; async tests need no decorator (`asyncio_mode = "auto"`)
+- **AI providers in integration tests** (`bot/tests/conftest.py`):
+  - The client profile registry (`PROFILES`) is the single source of truth: provider mark, whether it is paid,
+    how to check availability (env key or CLI on PATH), and how to build the client (mirrors `container.py`)
+  - Client-specific tests request a per-profile fixture (`claude_client`, `codex_luna_client`, ...)
+  - Capability tests declare their providers: `@pytest.mark.parametrize("ai_client", provider_params("gemma", "claude"), indirect=True)`
+  - Provider marks and `paid` are applied automatically; unavailable providers skip; paid ones skip without `--run-paid`, heavy models without `--run-heavy` (they share the 5h CLI quota), Gemma without `--run-gemma`
+  - Never read provider credentials with `os.getenv` in test files
+- `@pytest.mark.unreliable(reason=...)` marks judgment calls models legitimately disagree on (borderline humor,
+  mixed-language detection, which details a summary keeps): they still run, but a failure shows as XFAIL, not FAILED
+- Router integration tests accept `NOTSURE` where the message is genuinely ambiguous; production falls through to the next client
+- Shared test doubles: `NullTelemetry`, `NullRedisCache`, `FakeStore` / `FakeUserResolver` (physics chat corpus), `request_helpers`
 - **Telemetry Guidelines**:
-  - Use `NullTelemetry()` from `tests.null_telemetry` in tests for classes requiring telemetry
+  - Use `NullTelemetry()` from `null_telemetry` (or the `telemetry` fixture) in tests for classes requiring telemetry
   - Telemetry is a required dependency - never None or optional
   - Don't add defensive checks like `if self.telemetry:` - assume it's always present
   - Classes can safely call telemetry methods without null checks

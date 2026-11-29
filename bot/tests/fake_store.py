@@ -8,15 +8,15 @@ from datetime import datetime, timezone, date
 from zoneinfo import ZoneInfo
 
 from store import ChatMessage, GuildConfig, Store
-from test_user_resolver import TestUserResolver
+from fake_user_resolver import FakeUserResolver
 
 
-class TestStore(Store):
+class FakeStore(Store):
     """Test double Store pre-populated with physics revolution chat history."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         # Don't call super().__init__() since we don't need real database
-        self.user_resolver = TestUserResolver()
+        self.user_resolver = FakeUserResolver()
         self.physics_guild_id = self.user_resolver.physics_guild_id
         self.physicist_ids = self.user_resolver.physicist_ids
 
@@ -539,7 +539,7 @@ class TestStore(Store):
         return len(self._messages)
 
     @property
-    def date_range(self) -> tuple[date, date]:
+    def date_range(self) -> tuple[date, date] | tuple[None, None]:
         """Get the date range of the physics chat history."""
         if not self._messages:
             return None, None
