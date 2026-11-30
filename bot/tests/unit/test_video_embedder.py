@@ -24,6 +24,10 @@ class TestFindVideoUrls(unittest.TestCase):
         urls = self.embedder.find_video_urls("https://www.instagram.com/reel/ABC123/")
         self.assertEqual(urls, ["https://www.instagram.com/reel/ABC123"])
 
+    def test_find_instagram_share(self):
+        urls = self.embedder.find_video_urls("https://www.instagram.com/share/_8_5a9XWx")
+        self.assertEqual(urls, ["https://www.instagram.com/share/_8_5a9XWx"])
+
     def test_find_no_urls(self):
         urls = self.embedder.find_video_urls("no links here")
         self.assertEqual(urls, [])
