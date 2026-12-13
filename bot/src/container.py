@@ -109,7 +109,7 @@ class Container:
 
         self.codex = CodexClient(
             telemetry=self.telemetry,
-            model_name="gpt-6-astra",
+            model_name="gpt-6.3-astra",
             model_reasoning_effort="low",
         )
         self.codex_luna_offline = CodexClient(
