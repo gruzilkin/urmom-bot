@@ -3,9 +3,9 @@ nextcord
 python-dotenv
 psycopg[binary]
 openai
-opentelemetry-api
-opentelemetry-sdk
-opentelemetry-exporter-otlp
+opentelemetry-api==1.45.3
+opentelemetry-sdk==1.45.3
+opentelemetry-exporter-otlp==1.45.3
 python-json-logger
 goose3[all]
 cachetools
