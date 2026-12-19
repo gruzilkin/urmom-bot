@@ -21,6 +21,8 @@ URL_PATTERNS = [
     re.compile(r"https?://(?:www\.)?(?:x|twitter)\.com/\w+/status/\d+"),
     # Instagram Reels: https://www.instagram.com/reel/ABC123/
     re.compile(r"https?://(?:www\.)?instagram\.com/reel/[\w-]+"),
+    # Instagram share links: https://www.instagram.com/share/ABC123 (redirects to a reel)
+    re.compile(r"https?://(?:www\.)?instagram\.com/share/[\w-]+"),
     # Reddit: https://www.reddit.com/r/subreddit/...
     re.compile(r"https?://(?:www\.)?reddit\.com/r/[\w/]+"),
     # Reddit short links: https://redd.it/id

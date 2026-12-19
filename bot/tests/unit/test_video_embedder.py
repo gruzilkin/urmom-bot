@@ -36,6 +36,11 @@ def test_find_instagram_reel(embedder: VideoEmbedder) -> None:
     assert urls == ["https://www.instagram.com/reel/ABC123"]
 
 
+def test_find_instagram_share(embedder: VideoEmbedder) -> None:
+    urls = embedder.find_video_urls("https://www.instagram.com/share/_8_5a9XWx")
+    assert urls == ["https://www.instagram.com/share/_8_5a9XWx"]
+
+
 def test_find_no_urls(embedder: VideoEmbedder) -> None:
     urls = embedder.find_video_urls("no links here")
     assert urls == []
