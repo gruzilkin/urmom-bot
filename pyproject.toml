@@ -3,3 +3,22 @@ line-length = 120
 
 [tool.ruff.lint]
 select = ["E", "F", "UP"]
+
+[tool.pytest.ini_options]
+testpaths = ["bot/tests"]
+pythonpath = ["bot/src", "bot/tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+addopts = ["--strict-markers", "-ra"]
+markers = [
+    "unreliable(reason): model judgment call; a failure is reported as xfail, not as a broken test",
+    "gemma: uses the Gemma API",
+    "gemini: uses the Gemini Flash API",
+    "claude: Claude Opus via the Claude Code CLI",
+    "claude_haiku: Claude Haiku via the Claude Code CLI",
+    "codex: gpt-6-astra via the Codex CLI",
+    "codex_luna: gpt-6-luna via the Codex CLI",
+    "grok: uses the xAI Grok API",
+    "deepseek: uses the DeepSeek API",
+    "jev: uses the TypeSafe Jev API",
+]

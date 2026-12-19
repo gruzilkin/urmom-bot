@@ -1,50 +1,59 @@
-import unittest
-from unittest.mock import Mock, AsyncMock
+from unittest.mock import AsyncMock, Mock
+
+import pytest
+
 from country_resolver import CountryResolver
 from null_telemetry import NullTelemetry
 
 
-class TestCountryFlags(unittest.IsolatedAsyncioTestCase):
-    def setUp(self):
-        self.ai_client = Mock()
-        self.ai_client.generate_content = AsyncMock()
-        self.resolver = CountryResolver(self.ai_client, NullTelemetry())
-
-    async def test_custom_names(self):
-        test_cases = {
-            "🇺🇸": "America",
-            "🇬🇧": "Britain",
-            "🇷🇺": "Soviet Russia",
-        }
-
-        for flag, expected in test_cases.items():
-            with self.subTest(flag=flag):
-                self.assertEqual(await self.resolver.get_country_from_flag(flag), expected)
-
-    async def test_non_flag_emoji(self):
-        self.assertIsNone(await self.resolver.get_country_from_flag("😀"))
-
-    async def test_empty_string(self):
-        self.assertIsNone(await self.resolver.get_country_from_flag(""))
-
-    async def test_non_emoji_string(self):
-        self.assertIsNone(await self.resolver.get_country_from_flag("USA"))
-
-    def test_is_flag_emoji(self):
-        self.assertTrue(self.resolver._is_flag_emoji("🇺🇸"))
-        self.assertTrue(self.resolver._is_flag_emoji("🇪🇬"))
-        self.assertFalse(self.resolver._is_flag_emoji("😀"))
-        self.assertFalse(self.resolver._is_flag_emoji(""))
-        self.assertFalse(self.resolver._is_flag_emoji("🇺🇸🇬🇧"))
-
-    async def test_gemini_resolution(self):
-        self.ai_client.generate_content.return_value = "Egypt"
-
-        result = await self.resolver.get_country_from_flag("🇪🇬")
-        self.assertEqual(result, "Egypt")
-        self.assertEqual(self.resolver.flag_to_country["🇪🇬"], "Egypt")  # Check if cached
-        self.ai_client.generate_content.assert_called_once()
+@pytest.fixture
+def ai_client() -> Mock:
+    ai_client = Mock()
+    ai_client.generate_content = AsyncMock()
+    return ai_client
 
 
-if __name__ == "__main__":
-    unittest.main()
+@pytest.fixture
+def resolver(ai_client: Mock, telemetry: NullTelemetry) -> CountryResolver:
+    return CountryResolver(ai_client, telemetry)
+
+
+@pytest.mark.parametrize(
+    ("flag", "expected"),
+    [
+        pytest.param("🇺🇸", "America", id="united-states"),
+        pytest.param("🇬🇧", "Britain", id="united-kingdom"),
+        pytest.param("🇷🇺", "Soviet Russia", id="russia"),
+    ],
+)
+async def test_custom_names(resolver: CountryResolver, flag: str, expected: str) -> None:
+    assert await resolver.get_country_from_flag(flag) == expected
+
+
+async def test_non_flag_emoji(resolver: CountryResolver) -> None:
+    assert await resolver.get_country_from_flag("😀") is None
+
+
+async def test_empty_string(resolver: CountryResolver) -> None:
+    assert await resolver.get_country_from_flag("") is None
+
+
+async def test_non_emoji_string(resolver: CountryResolver) -> None:
+    assert await resolver.get_country_from_flag("USA") is None
+
+
+def test_is_flag_emoji(resolver: CountryResolver) -> None:
+    assert resolver._is_flag_emoji("🇺🇸")
+    assert resolver._is_flag_emoji("🇪🇬")
+    assert not resolver._is_flag_emoji("😀")
+    assert not resolver._is_flag_emoji("")
+    assert not resolver._is_flag_emoji("🇺🇸🇬🇧")
+
+
+async def test_gemini_resolution(ai_client: Mock, resolver: CountryResolver) -> None:
+    ai_client.generate_content.return_value = "Egypt"
+
+    result = await resolver.get_country_from_flag("🇪🇬")
+    assert result == "Egypt"
+    assert resolver.flag_to_country["🇪🇬"] == "Egypt"  # Check if cached
+    ai_client.generate_content.assert_called_once()

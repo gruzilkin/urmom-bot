@@ -2,8 +2,10 @@ from datetime import datetime, timezone
 from unittest.mock import AsyncMock, Mock
 from zoneinfo import ZoneInfo
 
+from ai_client import AIClient
 from conversation_graph import ConversationMessage
 from store import Store
+from user_resolver import UserResolver
 
 
 def make_request(content: str, author_id: int = 1, guild_id: int = 12345) -> ConversationMessage:
@@ -23,3 +25,17 @@ def utc_store() -> Mock:
     store = Mock(spec=Store)
     store.get_guild_timezone = AsyncMock(return_value=ZoneInfo("UTC"))
     return store
+
+
+def passthrough_user_resolver() -> Mock:
+    """User resolver mock that leaves message content unchanged."""
+    resolver = Mock(spec=UserResolver)
+    resolver.replace_user_mentions_with_names = AsyncMock(side_effect=lambda content, guild_id: content)
+    return resolver
+
+
+def unused_ai_client(reason: str = "this client must not be called") -> Mock:
+    """AI client for a role the test does not exercise; any call fails the test."""
+    client = Mock(spec=AIClient)
+    client.generate_content = AsyncMock(side_effect=AssertionError(reason))
+    return client

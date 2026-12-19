@@ -6,10 +6,10 @@ This eliminates the need for mocking and provides realistic test data.
 from user_resolver import UserResolver
 
 
-class TestUserResolver(UserResolver):
+class FakeUserResolver(UserResolver):
     """Test double UserResolver pre-populated with famous physicists."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         # Don't call super().__init__() since we don't need real Discord client
         self._bot = None
         self._physicists = {
@@ -56,7 +56,7 @@ class TestUserResolver(UserResolver):
         """Replace user mentions like <@123456> with physicist names."""
         import re
 
-        def replace_mention(match):
+        def replace_mention(match: re.Match[str]) -> str:
             user_id = int(match.group(1))
             if user_id in self._physicists:
                 return self._physicists[user_id]
