@@ -17,46 +17,6 @@ def mock_download() -> Iterator[AsyncMock]:
 
 
 @pytest.fixture
-def embedder(telemetry: NullTelemetry) -> VideoEmbedder:
-    return VideoEmbedder(Mock(), Mock(), Mock(), telemetry)
-
-
-def test_find_twitter_url(embedder: VideoEmbedder) -> None:
-    urls = embedder.find_video_urls("check this https://twitter.com/user/status/123")
-    assert urls == ["https://twitter.com/user/status/123"]
-
-
-def test_find_x_url(embedder: VideoEmbedder) -> None:
-    urls = embedder.find_video_urls("look at https://x.com/user/status/456")
-    assert urls == ["https://x.com/user/status/456"]
-
-
-def test_find_instagram_reel(embedder: VideoEmbedder) -> None:
-    urls = embedder.find_video_urls("https://www.instagram.com/reel/ABC123/")
-    assert urls == ["https://www.instagram.com/reel/ABC123"]
-
-
-def test_find_instagram_share(embedder: VideoEmbedder) -> None:
-    urls = embedder.find_video_urls("https://www.instagram.com/share/_8_5a9XWx")
-    assert urls == ["https://www.instagram.com/share/_8_5a9XWx"]
-
-
-def test_find_no_urls(embedder: VideoEmbedder) -> None:
-    urls = embedder.find_video_urls("no links here")
-    assert urls == []
-
-
-def test_find_reddit_url(embedder: VideoEmbedder) -> None:
-    urls = embedder.find_video_urls("https://www.reddit.com/r/PublicFreakout/comments/1qwl6es/loud_fck_ice_chants/")
-    assert urls == ["https://www.reddit.com/r/PublicFreakout/comments/1qwl6es/loud_fck_ice_chants/"]
-
-
-def test_find_ignores_non_video_twitter(embedder: VideoEmbedder) -> None:
-    urls = embedder.find_video_urls("https://twitter.com/user")
-    assert urls == []
-
-
-@pytest.fixture
 def cobalt() -> Mock:
     return Mock(spec=CobaltClient)
 
@@ -74,6 +34,34 @@ def tinyurl() -> Mock:
 @pytest.fixture
 def video_embedder(cobalt: Mock, compressor: Mock, tinyurl: Mock, telemetry: NullTelemetry) -> VideoEmbedder:
     return VideoEmbedder(cobalt, compressor, tinyurl, telemetry)
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        pytest.param(
+            "check this https://twitter.com/user/status/123", ["https://twitter.com/user/status/123"], id="twitter"
+        ),
+        pytest.param("look at https://x.com/user/status/456", ["https://x.com/user/status/456"], id="x"),
+        pytest.param(
+            "https://www.instagram.com/reel/ABC123/", ["https://www.instagram.com/reel/ABC123"], id="instagram-reel"
+        ),
+        pytest.param(
+            "https://www.instagram.com/share/_8_5a9XWx",
+            ["https://www.instagram.com/share/_8_5a9XWx"],
+            id="instagram-share",
+        ),
+        pytest.param("no links here", [], id="no-urls"),
+        pytest.param(
+            "https://www.reddit.com/r/PublicFreakout/comments/1qwl6es/loud_fck_ice_chants/",
+            ["https://www.reddit.com/r/PublicFreakout/comments/1qwl6es/loud_fck_ice_chants/"],
+            id="reddit",
+        ),
+        pytest.param("https://twitter.com/user", [], id="non-video-twitter"),
+    ],
+)
+def test_find_video_urls(video_embedder: VideoEmbedder, text: str, expected: list[str]) -> None:
+    assert video_embedder.find_video_urls(text) == expected
 
 
 async def test_download_returns_bytes_creates_attachment(

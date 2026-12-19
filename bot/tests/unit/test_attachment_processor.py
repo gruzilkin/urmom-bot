@@ -19,11 +19,6 @@ def mock_goose() -> Mock:
 
 
 @pytest.fixture
-def redis_cache() -> NullRedisCache:
-    return NullRedisCache()
-
-
-@pytest.fixture
 def attachment_processor(
     mock_ai_client: AsyncMock, mock_goose: Mock, redis_cache: NullRedisCache, telemetry: NullTelemetry
 ) -> AttachmentProcessor:

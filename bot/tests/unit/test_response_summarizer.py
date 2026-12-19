@@ -7,24 +7,18 @@ from null_telemetry import NullTelemetry
 from response_summarizer import DISCORD_MESSAGE_LIMIT, ResponseSummarizer, is_unusable_summary
 
 
-def test_normal_summary_is_usable() -> None:
-    assert not is_unusable_summary("A concise summary.")
-
-
-def test_summary_at_limit_is_usable() -> None:
-    assert not is_unusable_summary("x" * DISCORD_MESSAGE_LIMIT)
-
-
-def test_summary_over_limit_is_unusable() -> None:
-    assert is_unusable_summary("x" * (DISCORD_MESSAGE_LIMIT + 1))
-
-
-def test_empty_summary_is_unusable() -> None:
-    assert is_unusable_summary("")
-
-
-def test_whitespace_only_summary_is_unusable() -> None:
-    assert is_unusable_summary("   \n\t  ")
+@pytest.mark.parametrize(
+    ("summary", "unusable"),
+    [
+        pytest.param("A concise summary.", False, id="normal"),
+        pytest.param("x" * DISCORD_MESSAGE_LIMIT, False, id="at-limit"),
+        pytest.param("x" * (DISCORD_MESSAGE_LIMIT + 1), True, id="over-limit"),
+        pytest.param("", True, id="empty"),
+        pytest.param("   \n\t  ", True, id="whitespace-only"),
+    ],
+)
+def test_is_unusable_summary(summary: str, unusable: bool) -> None:
+    assert is_unusable_summary(summary) == unusable
 
 
 @pytest.fixture

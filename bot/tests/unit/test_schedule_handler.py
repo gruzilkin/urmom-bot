@@ -1,3 +1,4 @@
+import asyncio
 from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, MagicMock
 from zoneinfo import ZoneInfo
@@ -106,31 +107,22 @@ def test_compute_next_run_at_one_off(handler: ScheduleHandler) -> None:
     assert nxt.tzinfo == timezone.utc
 
 
-def test_compute_next_run_at_both_null_raises(handler: ScheduleHandler) -> None:
-    tz = ZoneInfo("UTC")
+@pytest.mark.parametrize(
+    ("cron", "first_run_phrase"),
+    [
+        pytest.param(None, None, id="both-null"),
+        pytest.param("not a cron", None, id="bad-cron"),
+        # Cron must be validated even when first_run_phrase provides the first firing,
+        # otherwise a malformed cron would only blow up at firing time in the engine
+        # and leave the task permanently stuck.
+        pytest.param("not a cron", "in 5 minutes", id="bad-cron-with-first-run-phrase"),
+        pytest.param(None, "yesterday", id="past-phrase"),
+        pytest.param(None, "asdkfjasdkfj qwerty", id="unparseable-phrase"),
+    ],
+)
+def test_compute_next_run_at_raises(handler: ScheduleHandler, cron: str | None, first_run_phrase: str | None) -> None:
     with pytest.raises(ValueError):
-        handler._compute_next_run_at(cron=None, first_run_phrase=None, tz=tz)
-
-
-def test_compute_next_run_at_bad_cron_raises(handler: ScheduleHandler) -> None:
-    tz = ZoneInfo("UTC")
-    with pytest.raises(ValueError):
-        handler._compute_next_run_at(cron="not a cron", first_run_phrase=None, tz=tz)
-
-
-def test_compute_next_run_at_bad_cron_with_first_run_phrase_raises(handler: ScheduleHandler) -> None:
-    # Cron must be validated even when first_run_phrase provides the first firing,
-    # otherwise a malformed cron would only blow up at firing time in the engine
-    # and leave the task permanently stuck.
-    tz = ZoneInfo("UTC")
-    with pytest.raises(ValueError):
-        handler._compute_next_run_at(cron="not a cron", first_run_phrase="in 5 minutes", tz=tz)
-
-
-def test_compute_next_run_at_past_phrase_raises(handler: ScheduleHandler) -> None:
-    tz = ZoneInfo("UTC")
-    with pytest.raises(ValueError):
-        handler._compute_next_run_at(cron=None, first_run_phrase="yesterday", tz=tz)
+        handler._compute_next_run_at(cron=cron, first_run_phrase=first_run_phrase, tz=ZoneInfo("UTC"))
 
 
 # ---- _create ----
@@ -315,8 +307,6 @@ async def test_run_now_dispatches_to_engine(
     )
     assert response == "Running task 5 now."
     # asyncio.create_task wraps fire_task; allow the scheduled task to run
-    import asyncio
-
     await asyncio.sleep(0)
     mock_engine.fire_task.assert_awaited_once_with(task)
 
@@ -502,24 +492,12 @@ def test_render_tasks_xml_invalid_timezone_falls_back_to_isoformat(handler: Sche
 
 
 def test_discovery_methods(handler: ScheduleHandler) -> None:
-    from schemas import ScheduleParams as SP
-
-    assert handler.get_parameter_schema() is SP
+    assert handler.get_parameter_schema() is ScheduleParams
     assert "SCHEDULE" in handler.get_route_description()
     no_context = handler.get_parameter_extraction_prompt()
     with_context = handler.get_parameter_extraction_prompt("<conversation>recent stuff</conversation>")
     assert "operation" in no_context
     assert "recent stuff" in with_context
-
-
-# ---- _compute_next_run_at edge case ----
-
-
-def test_compute_next_run_at_unparseable_phrase_raises(handler: ScheduleHandler) -> None:
-    from zoneinfo import ZoneInfo as Z
-
-    with pytest.raises(ValueError):
-        handler._compute_next_run_at(cron=None, first_run_phrase="asdkfjasdkfj qwerty", tz=Z("UTC"))
 
 
 # ---- _create edge cases ----
@@ -574,12 +552,18 @@ async def test_create_invalid_guild_default_timezone_falls_back_to_utc(
 # ---- _edit edge cases ----
 
 
-async def test_edit_empty_list(handler: ScheduleHandler, mock_ai: MagicMock, mock_store: MagicMock) -> None:
+@pytest.mark.parametrize(
+    ("operation", "text"),
+    [("edit", "edit task 5"), ("delete", "delete task 5"), ("run_now", "run task 5 now")],
+)
+async def test_empty_list(
+    handler: ScheduleHandler, mock_ai: MagicMock, mock_store: MagicMock, operation: str, text: str
+) -> None:
     mock_store.list_scheduled_tasks.return_value = []
-    params = ScheduleParams(operation="edit", language_name="English")
+    params = ScheduleParams(operation=operation, language_name="English")
     response = await handler.handle_request(
         params,
-        request=make_request("edit task 5", author_id=300, guild_id=100),
+        request=make_request(text, author_id=300, guild_id=100),
         channel_id=200,
     )
     assert "No scheduled tasks" in response
@@ -698,30 +682,6 @@ async def test_edit_invalid_guild_default_timezone_falls_back_to_utc(
 
 
 # ---- _delete / _run_now edge cases ----
-
-
-async def test_delete_empty_list(handler: ScheduleHandler, mock_ai: MagicMock, mock_store: MagicMock) -> None:
-    mock_store.list_scheduled_tasks.return_value = []
-    params = ScheduleParams(operation="delete", language_name="English")
-    response = await handler.handle_request(
-        params,
-        request=make_request("delete task 5", author_id=300, guild_id=100),
-        channel_id=200,
-    )
-    assert "No scheduled tasks" in response
-    mock_ai.generate_content.assert_not_called()
-
-
-async def test_run_now_empty_list(handler: ScheduleHandler, mock_ai: MagicMock, mock_store: MagicMock) -> None:
-    mock_store.list_scheduled_tasks.return_value = []
-    params = ScheduleParams(operation="run_now", language_name="English")
-    response = await handler.handle_request(
-        params,
-        request=make_request("run task 5 now", author_id=300, guild_id=100),
-        channel_id=200,
-    )
-    assert "No scheduled tasks" in response
-    mock_ai.generate_content.assert_not_called()
 
 
 async def test_run_now_unresolved(

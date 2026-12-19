@@ -176,13 +176,20 @@ async def test_route_request_famous_person_news_not_impersonation(router: AiRout
     assert "Trump" in params.cleaned_query
 
 
-async def test_route_request_memory_verb_not_bot_memory(router: AiRouter) -> None:
-    user_message = "I can't remember where I put my keys"
-
+@pytest.mark.parametrize(
+    ("user_message", "allowed_routes"),
+    [
+        pytest.param("I can't remember where I put my keys", ["GENERAL", "NONE"], id="memory-verb-not-bot-memory"),
+        pytest.param(
+            "кто до Путина, если после Путина Агутин?", ["GENERAL", "NONE"], id="riddle-with-famous-names-not-famous"
+        ),
+        pytest.param("Медвед бы так не сказал", ["GENERAL", "NONE"], id="statement-about-person-not-famous"),
+    ],
+)
+async def test_route_request_general_or_none(router: AiRouter, user_message: str, allowed_routes: list[str]) -> None:
     selected, params = await route(router, user_message)
 
-    assert selected != "FACT", "Personal memory statements should not trigger bot memory operations"
-    assert selected in ["GENERAL", "NONE", NOTSURE], "Personal statements should route to GENERAL or NONE"
+    assert selected in [*allowed_routes, NOTSURE]
     assert (params is not None) == (selected == "GENERAL")
 
 
@@ -197,16 +204,6 @@ async def test_route_request_quote_lookup_not_impersonation(router: AiRouter) ->
         assert "Einstein" in params.cleaned_query
 
 
-async def test_route_request_riddle_with_famous_names_not_impersonation(router: AiRouter) -> None:
-    user_message = "кто до Путина, если после Путина Агутин?"
-
-    selected, params = await route(router, user_message)
-
-    assert selected != "FAMOUS", "Riddles mentioning famous people should not trigger impersonation"
-    assert selected in ["GENERAL", "NONE", NOTSURE], "Riddles should route to GENERAL (question) or NONE (wordplay)"
-    assert (params is not None) == (selected == "GENERAL")
-
-
 async def test_route_request_wordplay_question_not_impersonation(router: AiRouter) -> None:
     user_message = "у Дональда Трампа козырная фамилия?"
 
@@ -215,16 +212,6 @@ async def test_route_request_wordplay_question_not_impersonation(router: AiRoute
     assert selected == "GENERAL", "Wordplay questions about names should route to GENERAL, not FAMOUS"
     assert params is not None, "GENERAL route should have parameters"
     assert "Трамп" in params.cleaned_query, "Should preserve the name in the query"
-
-
-async def test_route_request_statement_about_person_not_impersonation(router: AiRouter) -> None:
-    user_message = "Медвед бы так не сказал"
-
-    selected, params = await route(router, user_message)
-
-    assert selected != "FAMOUS", "Statements about what someone would say should not trigger impersonation"
-    assert selected in ["NONE", "GENERAL", NOTSURE], "Should route to NONE (statement) or GENERAL (opinion)"
-    assert (params is not None) == (selected == "GENERAL")
 
 
 async def test_route_request_praise_command_not_impersonation(router: AiRouter) -> None:
@@ -257,34 +244,20 @@ async def test_route_request_chatgpt_alias_selects_codex(router: AiRouter) -> No
     assert params.ai_backend == "codex", "ChatGPT requests should select codex backend"
 
 
-async def test_route_request_schedule_create(router: AiRouter) -> None:
-    user_message = "schedule a weekly summary every Monday at 9am"
-
+@pytest.mark.parametrize(
+    ("user_message", "operation"),
+    [
+        pytest.param("schedule a weekly summary every Monday at 9am", "create", id="create"),
+        pytest.param("what's scheduled in this channel?", "list", id="list"),
+        pytest.param("remind me to call mom tomorrow at 3pm", "create", id="remind-me-not-fact"),
+    ],
+)
+async def test_route_request_schedule(router: AiRouter, user_message: str, operation: str) -> None:
     selected, params = await route(router, user_message)
 
     assert selected == "SCHEDULE"
     assert params is not None
-    assert params.operation == "create"
-
-
-async def test_route_request_schedule_list(router: AiRouter) -> None:
-    user_message = "what's scheduled in this channel?"
-
-    selected, params = await route(router, user_message)
-
-    assert selected == "SCHEDULE"
-    assert params is not None
-    assert params.operation == "list"
-
-
-async def test_route_request_remind_me_routes_to_schedule_not_fact(router: AiRouter) -> None:
-    user_message = "remind me to call mom tomorrow at 3pm"
-
-    selected, params = await route(router, user_message)
-
-    assert selected == "SCHEDULE", "'Remind me at <time>' is a scheduling intent, not a fact recall."
-    assert params is not None
-    assert params.operation == "create"
+    assert params.operation == operation
 
 
 async def test_route_request_song_writing_selects_gemini_flash(router: AiRouter) -> None:

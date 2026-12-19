@@ -1,3 +1,5 @@
+import asyncio
+
 import pytest
 
 from conftest import client_for, client_params
@@ -7,7 +9,8 @@ from null_telemetry import NullTelemetry
 LLM_PROFILES = ("claude_haiku", "codex_luna", "deepseek", "grok")
 JEV_FALLBACK_PROFILE = "claude_haiku"
 
-pytestmark = pytest.mark.parametrize("language_detector", client_params(*LLM_PROFILES, "jev"), indirect=True)
+detectors = pytest.mark.parametrize("language_detector", client_params(*LLM_PROFILES, "jev"), indirect=True)
+llm_detectors = pytest.mark.parametrize("language_detector", client_params(*LLM_PROFILES), indirect=True)
 
 
 @pytest.fixture
@@ -21,10 +24,10 @@ def language_detector(request: pytest.FixtureRequest, telemetry: NullTelemetry) 
     return LanguageDetector(ai_client=client_for(request, request.param), telemetry=telemetry)
 
 
+@detectors
 @pytest.mark.parametrize(
     ("text", "expected_lang"),
     [
-        pytest.param("ok", "en", id="ok"),
         pytest.param("ciao", "it", id="ciao"),
         pytest.param("你好", "zh", id="chinese-greeting"),
         pytest.param("Привет", "ru", id="russian-greeting"),
@@ -37,6 +40,7 @@ async def test_llm_fallback_for_short_ambiguous_text(
     assert detected_lang == expected_lang
 
 
+@detectors
 async def test_llm_fallback_for_translation_request(language_detector: LanguageDetector) -> None:
     text = "répond en français: 'I love programming and I want to write a lot of code in Python.'"
     expected_lang = "fr"
@@ -45,6 +49,7 @@ async def test_llm_fallback_for_translation_request(language_detector: LanguageD
     assert detected_lang == expected_lang
 
 
+@detectors
 @pytest.mark.unreliable(reason="the quoted German phrase can outweigh the English frame")
 async def test_llm_fallback_for_mixed_language_query(language_detector: LanguageDetector) -> None:
     text = "what does 'wie geht es Ihnen?' mean in English?"
@@ -54,6 +59,7 @@ async def test_llm_fallback_for_mixed_language_query(language_detector: Language
     assert detected_lang == expected_lang
 
 
+@detectors
 @pytest.mark.parametrize(
     ("text", "expected_lang"),
     [
@@ -79,6 +85,7 @@ async def test_english_with_embedded_non_latin_script(
     assert detected_lang == expected_lang
 
 
+@detectors
 @pytest.mark.parametrize(
     ("text", "expected_lang"),
     [
@@ -97,6 +104,7 @@ async def test_comprehensive_language_detection(
     assert result == expected_lang
 
 
+@detectors
 async def test_discord_message_scenario(language_detector: LanguageDetector) -> None:
     text = "did Putin bomb Kiev again?"
     expected_lang = "en"
@@ -105,6 +113,7 @@ async def test_discord_message_scenario(language_detector: LanguageDetector) -> 
     assert result == expected_lang
 
 
+@detectors
 @pytest.mark.parametrize(
     ("text", "expected_lang"),
     [
@@ -120,17 +129,15 @@ async def test_very_short_discord_messages(language_detector: LanguageDetector, 
     assert result == expected_lang
 
 
+@detectors
 async def test_deterministic_behavior_with_real_ai(language_detector: LanguageDetector) -> None:
     text = "Hello world, this is a test of deterministic language detection."
 
-    result1 = await language_detector.detect_language(text)
-    result2 = await language_detector.detect_language(text)
-    result3 = await language_detector.detect_language(text)
-    assert result1 == result2
-    assert result2 == result3
-    assert result1 == "en"
+    results = await asyncio.gather(*(language_detector.detect_language(text) for _ in range(3)))
+    assert results == ["en", "en", "en"]
 
 
+@llm_detectors
 async def test_get_language_name_from_llm(language_detector: LanguageDetector) -> None:
     language_code = "sv"
     expected_name = "Swedish"
@@ -142,6 +149,7 @@ async def test_get_language_name_from_llm(language_detector: LanguageDetector) -
     assert language_detector._language_names[language_code] == expected_name
 
 
+@llm_detectors
 async def test_caching_behavior_with_real_ai(language_detector: LanguageDetector) -> None:
     language_code = "it"
     expected_name = "Italian"

@@ -46,10 +46,10 @@ async def _probe_bytes(compressor: VideoCompressor, data: bytes, tmp_path: Path)
 
 
 async def test_probe_fixture(
-    make_compressor: Callable[[int], VideoCompressor], letterboxed_data: bytes, tmp_path: Path
+    make_compressor: Callable[[int], VideoCompressor],
 ) -> None:
     compressor = make_compressor(10 * 1024 * 1024)
-    info = await _probe_bytes(compressor, letterboxed_data, tmp_path)
+    info = await compressor._probe(str(LETTERBOXED_PATH))
 
     assert info.width == 960
     assert info.height == 960

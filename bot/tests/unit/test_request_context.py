@@ -43,11 +43,6 @@ def memory_manager() -> Mock:
 
 
 @pytest.fixture
-def redis_cache() -> NullRedisCache:
-    return NullRedisCache()
-
-
-@pytest.fixture
 def builder(memory_manager: Mock, redis_cache: NullRedisCache, telemetry: NullTelemetry) -> RequestContextBuilder:
     formatter = ConversationFormatter(passthrough_user_resolver(), utc_store())
     handoff_service = ResearchHandoffService(redis_cache, telemetry)

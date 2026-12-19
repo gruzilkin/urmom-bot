@@ -20,6 +20,7 @@ from gemini_client import GeminiClient
 from gemma_client import GemmaClient
 from grok_client import GrokClient
 from jev_client import JevClient
+from null_redis_cache import NullRedisCache
 from null_telemetry import NullTelemetry
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -39,6 +40,7 @@ class ClientProfile:
     """A concrete client configuration. Settings mirror container.py, at a low temperature."""
 
     mark: pytest.MarkDecorator
+    description: str
     build: Callable[[Mapping[str, str], NullTelemetry], Any]
     required_env: tuple[str, ...] = ()
     required_binary: str | None = None
@@ -66,6 +68,7 @@ PROFILES: dict[str, ClientProfile] = {
     for p in [
         ClientProfile(
             pytest.mark.gemma,
+            "uses the Gemma API",
             lambda env, t: GemmaClient(
                 api_key=env["GEMMA_API_KEY"],
                 model_name=env["GEMMA_MODEL"],
@@ -76,6 +79,7 @@ PROFILES: dict[str, ClientProfile] = {
         ),
         ClientProfile(
             pytest.mark.gemini,
+            "uses the Gemini Flash API",
             lambda env, t: GeminiClient(
                 api_key=env["GEMINI_API_KEY"],
                 model_name=env.get("GEMINI_FLASH_MODEL", "gemini-flash-latest"),
@@ -87,11 +91,13 @@ PROFILES: dict[str, ClientProfile] = {
         ),
         ClientProfile(
             pytest.mark.claude,
+            "Claude Opus via the Claude Code CLI",
             lambda env, t: ClaudeClient(telemetry=t, model_name="claude-opus-5-5", timeout_seconds=300),
             required_binary="claude",
         ),
         ClientProfile(
             pytest.mark.claude_haiku,
+            "Claude Haiku via the Claude Code CLI",
             lambda env, t: ClaudeClient(
                 telemetry=t, model_name="claude-haiku-5-5", enable_web_search=False, timeout_seconds=60
             ),
@@ -99,11 +105,13 @@ PROFILES: dict[str, ClientProfile] = {
         ),
         ClientProfile(
             pytest.mark.codex,
+            "gpt-6-astra via the Codex CLI",
             lambda env, t: CodexClient(telemetry=t, model_name="gpt-6-astra", model_reasoning_effort="low"),
             required_binary="codex",
         ),
         ClientProfile(
             pytest.mark.codex_luna,
+            "gpt-6-luna via the Codex CLI",
             lambda env, t: CodexClient(
                 telemetry=t, model_name="gpt-6-luna", model_reasoning_effort="high", enable_web_search=False
             ),
@@ -111,6 +119,7 @@ PROFILES: dict[str, ClientProfile] = {
         ),
         ClientProfile(
             pytest.mark.grok,
+            "uses the xAI Grok API",
             lambda env, t: GrokClient(
                 api_key=env["GROK_API_KEY"],
                 model_name=env["GROK_MODEL"],
@@ -122,6 +131,7 @@ PROFILES: dict[str, ClientProfile] = {
         ),
         ClientProfile(
             pytest.mark.deepseek,
+            "uses the DeepSeek API",
             lambda env, t: DeepSeekClient(
                 api_key=env["DEEPSEEK_API_KEY"],
                 model_name=env.get("DEEPSEEK_MODEL", "deepseek-flash"),
@@ -134,6 +144,7 @@ PROFILES: dict[str, ClientProfile] = {
         ),
         ClientProfile(
             pytest.mark.jev,
+            "uses the TypeSafe Jev API",
             lambda env, t: JevClient(
                 api_key=env["JEV_API_KEY"],
                 telemetry=t,
@@ -163,6 +174,11 @@ def client_params(*profile_ids: str) -> list[ParameterSet]:
     """
     _check_profile_ids(profile_ids)
     return [pytest.param(pid, id=pid, marks=PROFILES[pid].mark) for pid in profile_ids]
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    for profile in PROFILES.values():
+        config.addinivalue_line("markers", f"{profile.id}: {profile.description}")
 
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
@@ -195,6 +211,11 @@ def client_for(request: pytest.FixtureRequest, profile_id: str) -> Any:
 @pytest.fixture
 def telemetry() -> NullTelemetry:
     return NullTelemetry()
+
+
+@pytest.fixture
+def redis_cache() -> NullRedisCache:
+    return NullRedisCache()
 
 
 @pytest.fixture

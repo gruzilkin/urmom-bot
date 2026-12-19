@@ -21,6 +21,8 @@ UTC = ZoneInfo("UTC")
 TOKYO = ZoneInfo("Asia/Tokyo")
 PHYSICS_START_DATE = date(1905, 3, 3)
 SUMMARY_WINDOW_END = date(1905, 3, 6)
+PHYSICS_GUILD_ID = FakeUserResolver().physics_guild_id
+PHYSICIST_IDS = FakeUserResolver().physicist_ids
 
 
 @pytest.fixture
@@ -36,11 +38,6 @@ def mock_store() -> Mock:
 @pytest.fixture
 def user_resolver() -> FakeUserResolver:
     return FakeUserResolver()
-
-
-@pytest.fixture
-def redis_cache() -> NullRedisCache:
-    return NullRedisCache()
 
 
 @pytest.fixture
@@ -121,34 +118,26 @@ def tokyo_memory_manager(
 async def test_historical_daily_cache_hit(
     memory_manager: MemoryManager, fake_store: FakeStore, mock_summary_client: Mock
 ) -> None:
-    physics_guild_id = fake_store.physics_guild_id
-    physicist_ids = fake_store.physicist_ids
-
     historical_date = date(1905, 3, 4)
-    bohr_id = physicist_ids["Bohr"]
+    bohr_id = PHYSICIST_IDS["Bohr"]
     expected_summary = "Bohr proposed quantized atomic energy levels to explain hydrogen spectra"
     expected_summaries = {bohr_id: expected_summary}
 
-    await fake_store.save_daily_summaries(physics_guild_id, historical_date, expected_summaries)
+    await fake_store.save_daily_summaries(PHYSICS_GUILD_ID, historical_date, expected_summaries)
 
     mock_summary_client.generate_content.reset_mock()
 
     with patch("memory_manager.datetime", side_effect=datetime) as mock_datetime:
         mock_datetime.now.return_value = datetime(1905, 3, 5, 12, 0, tzinfo=timezone.utc)
 
-        daily_summaries = await memory_manager._daily_summary(physics_guild_id, historical_date)
+        daily_summaries = await memory_manager._daily_summary(PHYSICS_GUILD_ID, historical_date)
         result = daily_summaries.get(bohr_id)
 
     assert result == expected_summary
     mock_summary_client.generate_content.assert_not_called()
 
 
-async def test_context_cache_hit_identical_content(
-    memory_manager: MemoryManager, fake_store: FakeStore, mock_merge_client: Mock
-) -> None:
-    physics_guild_id = fake_store.physics_guild_id
-    physicist_ids = fake_store.physicist_ids
-
+async def test_context_cache_hit_identical_content(memory_manager: MemoryManager, mock_merge_client: Mock) -> None:
     facts = "Einstein is a theoretical physicist known for relativity theory and photoelectric effect work"
     current_day = "Einstein discussed quantum nature of light and challenged classical wave theory"
     historical = "Einstein has been developing revolutionary theories about space, time, and energy"
@@ -162,10 +151,10 @@ async def test_context_cache_hit_identical_content(
         )
     )
 
-    einstein_id = physicist_ids["Einstein"]
+    einstein_id = PHYSICIST_IDS["Einstein"]
     daily_summaries = {date(2025, 1, 1): current_day, date(2025, 1, 2): historical}
-    result1 = await memory_manager._merge_context(physics_guild_id, einstein_id, facts, daily_summaries)
-    result2 = await memory_manager._merge_context(physics_guild_id, einstein_id, facts, daily_summaries)
+    result1 = await memory_manager._merge_context(PHYSICS_GUILD_ID, einstein_id, facts, daily_summaries)
+    result2 = await memory_manager._merge_context(PHYSICS_GUILD_ID, einstein_id, facts, daily_summaries)
 
     expected_context = (
         "Einstein is a revolutionary physicist who challenges classical physics with quantum and relativity theories"
@@ -175,12 +164,7 @@ async def test_context_cache_hit_identical_content(
     mock_merge_client.generate_content.assert_called_once()
 
 
-async def test_context_cache_miss_changed_facts(
-    memory_manager: MemoryManager, fake_store: FakeStore, mock_merge_client: Mock
-) -> None:
-    physics_guild_id = fake_store.physics_guild_id
-    physicist_ids = fake_store.physicist_ids
-
+async def test_context_cache_miss_changed_facts(memory_manager: MemoryManager, mock_merge_client: Mock) -> None:
     original_facts = "Bohr is a physicist working on atomic structure"
     updated_facts = "Bohr is a physicist who proposed quantized electron orbits in atoms, explaining hydrogen spectra"
     current_day = "Bohr discussed revolutionary atomic models with quantized energy levels"
@@ -190,106 +174,81 @@ async def test_context_cache_miss_changed_facts(
         return_value=MemoryContext(context="Bohr is revolutionizing atomic physics with quantum orbital theory")
     )
 
-    bohr_id = physicist_ids["Bohr"]
+    bohr_id = PHYSICIST_IDS["Bohr"]
     daily_summaries_orig = {date(2025, 1, 1): current_day, date(2025, 1, 2): historical}
     daily_summaries_upd = {date(2025, 1, 1): current_day, date(2025, 1, 2): historical}
-    await memory_manager._merge_context(physics_guild_id, bohr_id, original_facts, daily_summaries_orig)
-    await memory_manager._merge_context(physics_guild_id, bohr_id, updated_facts, daily_summaries_upd)
+    await memory_manager._merge_context(PHYSICS_GUILD_ID, bohr_id, original_facts, daily_summaries_orig)
+    await memory_manager._merge_context(PHYSICS_GUILD_ID, bohr_id, updated_facts, daily_summaries_upd)
 
     assert mock_merge_client.generate_content.call_count == 2
 
 
-async def test_empty_messages_returns_empty_dict(
-    memory_manager: MemoryManager, fake_store: FakeStore, mock_summary_client: Mock
-) -> None:
-    physics_guild_id = fake_store.physics_guild_id
-
+async def test_empty_messages_returns_empty_dict(memory_manager: MemoryManager, mock_summary_client: Mock) -> None:
     no_message_date = date(1905, 3, 2)
 
-    result = await memory_manager._create_daily_summaries(physics_guild_id, no_message_date, UTC)
+    result = await memory_manager._create_daily_summaries(PHYSICS_GUILD_ID, no_message_date, UTC)
 
     assert result == {}
     mock_summary_client.generate_content.assert_not_called()
 
 
-async def test_no_memories_returns_none(
-    mock_memory_manager: MemoryManager, user_resolver: FakeUserResolver, mock_store: Mock
-) -> None:
-    physics_guild_id = user_resolver.physics_guild_id
-    physicist_ids = user_resolver.physicist_ids
-
+async def test_no_memories_returns_none(mock_memory_manager: MemoryManager, mock_store: Mock) -> None:
     mock_store.get_user_facts = AsyncMock(return_value=None)
 
     with patch.object(mock_memory_manager, "_daily_summary", return_value={}):
-        result = await mock_memory_manager.get_memory(physics_guild_id, physicist_ids["Einstein"])
+        result = await mock_memory_manager.get_memory(PHYSICS_GUILD_ID, PHYSICIST_IDS["Einstein"])
 
     assert result is None
 
 
-async def test_facts_only_returns_facts_directly(
-    mock_memory_manager: MemoryManager, user_resolver: FakeUserResolver, mock_store: Mock
-) -> None:
-    physics_guild_id = user_resolver.physics_guild_id
-    physicist_ids = user_resolver.physicist_ids
-
+async def test_facts_only_returns_facts_directly(mock_memory_manager: MemoryManager, mock_store: Mock) -> None:
     facts = (
         "Einstein is the theoretical physicist who developed special relativity and explained the photoelectric effect"
     )
     mock_store.get_user_facts = AsyncMock(return_value=facts)
 
     with patch.object(mock_memory_manager, "_daily_summary", return_value={}):
-        result = await mock_memory_manager.get_memory(physics_guild_id, physicist_ids["Einstein"])
+        result = await mock_memory_manager.get_memory(PHYSICS_GUILD_ID, PHYSICIST_IDS["Einstein"])
 
     assert result == facts
 
 
 async def test_current_day_only_returns_current_day_directly(
-    mock_memory_manager: MemoryManager, user_resolver: FakeUserResolver, mock_store: Mock
+    mock_memory_manager: MemoryManager, mock_store: Mock
 ) -> None:
-    physics_guild_id = user_resolver.physics_guild_id
-    physicist_ids = user_resolver.physicist_ids
-
     current_summary = "Planck defended wave theory while questioning Einstein's quantum hypothesis about energy packets"
     mock_store.get_user_facts = AsyncMock(return_value=None)
 
     with patch.object(
         mock_memory_manager,
         "_daily_summary",
-        side_effect=lambda guild_id, date: {physicist_ids["Planck"]: current_summary}
+        side_effect=lambda guild_id, date: {PHYSICIST_IDS["Planck"]: current_summary}
         if date == datetime.now(timezone.utc).date()
         else {},
     ):
-        result = await mock_memory_manager.get_memory(physics_guild_id, physicist_ids["Planck"])
+        result = await mock_memory_manager.get_memory(PHYSICS_GUILD_ID, PHYSICIST_IDS["Planck"])
 
     assert result == current_summary
 
 
 async def test_historical_only_returns_historical_directly(
-    mock_memory_manager: MemoryManager, user_resolver: FakeUserResolver, mock_store: Mock
+    mock_memory_manager: MemoryManager, mock_store: Mock
 ) -> None:
-    physics_guild_id = user_resolver.physics_guild_id
-    physicist_ids = user_resolver.physicist_ids
-
     historical_summary = "User has been consistently active"
     mock_store.get_user_facts = AsyncMock(return_value=None)
 
     def daily_summary_side_effect(guild_id: int, for_date: date) -> dict[int, str]:
         if for_date == datetime.now(timezone.utc).date() - timedelta(days=1):
-            return {physicist_ids["Bohr"]: historical_summary}
+            return {PHYSICIST_IDS["Bohr"]: historical_summary}
         return {}
 
     with patch.object(mock_memory_manager, "_daily_summary", side_effect=daily_summary_side_effect):
-        result = await mock_memory_manager.get_memory(physics_guild_id, physicist_ids["Bohr"])
+        result = await mock_memory_manager.get_memory(PHYSICS_GUILD_ID, PHYSICIST_IDS["Bohr"])
 
     assert result == historical_summary
 
 
-async def test_multiple_sources_attempts_merge(
-    mock_memory_manager: MemoryManager, user_resolver: FakeUserResolver, mock_store: Mock
-) -> None:
-    physics_guild_id = user_resolver.physics_guild_id
-    physicist_ids = user_resolver.physicist_ids
-
+async def test_multiple_sources_attempts_merge(mock_memory_manager: MemoryManager, mock_store: Mock) -> None:
     facts = "User likes coffee"
     current_summary = "User worked today"
     historical_summary = "User programs regularly"
@@ -300,18 +259,18 @@ async def test_multiple_sources_attempts_merge(
     with patch.object(
         mock_memory_manager,
         "_daily_summary",
-        side_effect=lambda guild_id, date: {physicist_ids["Thomson"]: current_summary}
+        side_effect=lambda guild_id, date: {PHYSICIST_IDS["Thomson"]: current_summary}
         if date == datetime.now(timezone.utc).date()
-        else {physicist_ids["Thomson"]: historical_summary},
+        else {PHYSICIST_IDS["Thomson"]: historical_summary},
     ):
         with patch.object(mock_memory_manager, "_merge_context", return_value=merged_result) as mock_merge:
-            result = await mock_memory_manager.get_memory(physics_guild_id, physicist_ids["Thomson"])
+            result = await mock_memory_manager.get_memory(PHYSICS_GUILD_ID, PHYSICIST_IDS["Thomson"])
 
     assert result == merged_result
     assert len(mock_merge.call_args_list) == 1
     call_args = mock_merge.call_args_list[0]
-    assert call_args[0][0] == physics_guild_id
-    assert call_args[0][1] == physicist_ids["Thomson"]
+    assert call_args[0][0] == PHYSICS_GUILD_ID
+    assert call_args[0][1] == PHYSICIST_IDS["Thomson"]
     assert call_args[0][2] == facts
     daily_summaries = call_args[0][3]
     assert isinstance(daily_summaries, dict)
@@ -319,12 +278,7 @@ async def test_multiple_sources_attempts_merge(
     assert daily_summaries[datetime.now(timezone.utc).date()] == current_summary
 
 
-async def test_merge_failure_falls_back_to_facts(
-    mock_memory_manager: MemoryManager, user_resolver: FakeUserResolver, mock_store: Mock
-) -> None:
-    physics_guild_id = user_resolver.physics_guild_id
-    physicist_ids = user_resolver.physicist_ids
-
+async def test_merge_failure_falls_back_to_facts(mock_memory_manager: MemoryManager, mock_store: Mock) -> None:
     facts = "User likes coffee"
     current_summary = "User worked today"
     historical_summary = "User programs regularly"
@@ -334,22 +288,19 @@ async def test_merge_failure_falls_back_to_facts(
     with patch.object(
         mock_memory_manager,
         "_daily_summary",
-        side_effect=lambda guild_id, date: {physicist_ids["Rutherford"]: current_summary}
+        side_effect=lambda guild_id, date: {PHYSICIST_IDS["Rutherford"]: current_summary}
         if date == datetime.now(timezone.utc).date()
-        else {physicist_ids["Rutherford"]: historical_summary},
+        else {PHYSICIST_IDS["Rutherford"]: historical_summary},
     ):
         with patch.object(mock_memory_manager, "_merge_context", side_effect=Exception("AI service unavailable")):
-            result = await mock_memory_manager.get_memory(physics_guild_id, physicist_ids["Rutherford"])
+            result = await mock_memory_manager.get_memory(PHYSICS_GUILD_ID, PHYSICIST_IDS["Rutherford"])
 
     assert result == facts
 
 
 async def test_merge_failure_falls_back_to_current_day_when_no_facts(
-    mock_memory_manager: MemoryManager, user_resolver: FakeUserResolver, mock_store: Mock
+    mock_memory_manager: MemoryManager, mock_store: Mock
 ) -> None:
-    physics_guild_id = user_resolver.physics_guild_id
-    physicist_ids = user_resolver.physicist_ids
-
     current_summary = "User worked today"
     historical_summary = "User programs regularly"
 
@@ -358,22 +309,19 @@ async def test_merge_failure_falls_back_to_current_day_when_no_facts(
     with patch.object(
         mock_memory_manager,
         "_daily_summary",
-        side_effect=lambda guild_id, date: {physicist_ids["Schrödinger"]: current_summary}
+        side_effect=lambda guild_id, date: {PHYSICIST_IDS["Schrödinger"]: current_summary}
         if date == datetime.now(timezone.utc).date()
-        else {physicist_ids["Schrödinger"]: historical_summary},
+        else {PHYSICIST_IDS["Schrödinger"]: historical_summary},
     ):
         with patch.object(mock_memory_manager, "_merge_context", side_effect=Exception("AI service unavailable")):
-            result = await mock_memory_manager.get_memory(physics_guild_id, physicist_ids["Schrödinger"])
+            result = await mock_memory_manager.get_memory(PHYSICS_GUILD_ID, PHYSICIST_IDS["Schrödinger"])
 
     assert result == current_summary
 
 
 async def test_merge_failure_falls_back_to_historical_when_no_facts_or_current(
-    mock_memory_manager: MemoryManager, user_resolver: FakeUserResolver, mock_store: Mock
+    mock_memory_manager: MemoryManager, mock_store: Mock
 ) -> None:
-    physics_guild_id = user_resolver.physics_guild_id
-    physicist_ids = user_resolver.physicist_ids
-
     historical_summary = "User programs regularly"
 
     mock_store.get_user_facts = AsyncMock(return_value=None)
@@ -383,51 +331,38 @@ async def test_merge_failure_falls_back_to_historical_when_no_facts_or_current(
         "_daily_summary",
         side_effect=lambda guild_id, date: {}
         if date == datetime.now(timezone.utc).date()
-        else {physicist_ids["Heisenberg"]: historical_summary},
+        else {PHYSICIST_IDS["Heisenberg"]: historical_summary},
     ):
         with patch.object(mock_memory_manager, "_merge_context", side_effect=Exception("AI service unavailable")):
-            result = await mock_memory_manager.get_memory(physics_guild_id, physicist_ids["Heisenberg"])
+            result = await mock_memory_manager.get_memory(PHYSICS_GUILD_ID, PHYSICIST_IDS["Heisenberg"])
 
     assert result == historical_summary
 
 
-async def test_store_failure_propagates_exception(
-    mock_memory_manager: MemoryManager, user_resolver: FakeUserResolver, mock_store: Mock
-) -> None:
-    physics_guild_id = user_resolver.physics_guild_id
-    physicist_ids = user_resolver.physicist_ids
-
+async def test_store_failure_propagates_exception(mock_memory_manager: MemoryManager, mock_store: Mock) -> None:
     mock_store.get_user_facts = AsyncMock(side_effect=Exception("Database connection failed"))
 
     with patch.object(mock_memory_manager, "_daily_summary", return_value={}):
         with pytest.raises(Exception) as exc_info:
-            await mock_memory_manager.get_memory(physics_guild_id, physicist_ids["Born"])
+            await mock_memory_manager.get_memory(PHYSICS_GUILD_ID, PHYSICIST_IDS["Born"])
 
         assert str(exc_info.value) == "Database connection failed"
 
 
 async def test_current_day_summary_failure_handled_gracefully(
-    mock_memory_manager: MemoryManager, user_resolver: FakeUserResolver, mock_store: Mock
+    mock_memory_manager: MemoryManager, mock_store: Mock
 ) -> None:
-    physics_guild_id = user_resolver.physics_guild_id
-    physicist_ids = user_resolver.physicist_ids
-
     facts = "User likes coffee"
     mock_store.get_user_facts = AsyncMock(return_value=facts)
 
     with patch.object(mock_memory_manager, "_daily_summary", side_effect=Exception("AI service error")):
-        result = await mock_memory_manager.get_memory(physics_guild_id, physicist_ids["Curie"])
+        result = await mock_memory_manager.get_memory(PHYSICS_GUILD_ID, PHYSICIST_IDS["Curie"])
 
     assert result == facts
 
 
-async def test_message_formatting_xml_structure(
-    memory_manager: MemoryManager, fake_store: FakeStore, mock_summary_client: Mock
-) -> None:
-    physics_guild_id = fake_store.physics_guild_id
-    physicist_ids = fake_store.physicist_ids
-
-    einstein_id = physicist_ids["Einstein"]
+async def test_message_formatting_xml_structure(memory_manager: MemoryManager, mock_summary_client: Mock) -> None:
+    einstein_id = PHYSICIST_IDS["Einstein"]
 
     mock_summary_client.generate_content = AsyncMock(
         return_value=DailySummaries(
@@ -435,7 +370,7 @@ async def test_message_formatting_xml_structure(
         )
     )
 
-    await memory_manager._create_daily_summaries(physics_guild_id, PHYSICS_START_DATE, UTC)
+    await memory_manager._create_daily_summaries(PHYSICS_GUILD_ID, PHYSICS_START_DATE, UTC)
 
     call_args = mock_summary_client.generate_content.call_args
     prompt = call_args[1]["message"]
@@ -457,12 +392,9 @@ async def test_message_formatting_xml_structure(
 
 
 async def test_summaries_for_members_not_offered_are_discarded(
-    memory_manager: MemoryManager, fake_store: FakeStore, mock_summary_client: Mock
+    memory_manager: MemoryManager, mock_summary_client: Mock
 ) -> None:
-    physics_guild_id = fake_store.physics_guild_id
-    physicist_ids = fake_store.physicist_ids
-
-    einstein_id = physicist_ids["Einstein"]
+    einstein_id = PHYSICIST_IDS["Einstein"]
 
     mock_summary_client.generate_content = AsyncMock(
         return_value=DailySummaries(
@@ -473,19 +405,14 @@ async def test_summaries_for_members_not_offered_are_discarded(
         )
     )
 
-    result = await memory_manager._create_daily_summaries(physics_guild_id, PHYSICS_START_DATE, UTC)
+    result = await memory_manager._create_daily_summaries(PHYSICS_GUILD_ID, PHYSICS_START_DATE, UTC)
 
     assert result == {einstein_id: "Einstein discussed quantum theory"}
 
 
-async def test_user_deduplication(
-    memory_manager: MemoryManager, fake_store: FakeStore, mock_summary_client: Mock
-) -> None:
-    physics_guild_id = fake_store.physics_guild_id
-    physicist_ids = fake_store.physicist_ids
-
-    einstein_id = physicist_ids["Einstein"]
-    bohr_id = physicist_ids["Bohr"]
+async def test_user_deduplication(memory_manager: MemoryManager, mock_summary_client: Mock) -> None:
+    einstein_id = PHYSICIST_IDS["Einstein"]
+    bohr_id = PHYSICIST_IDS["Bohr"]
 
     mock_summary_client.generate_content = AsyncMock(
         return_value=DailySummaries(
@@ -496,7 +423,7 @@ async def test_user_deduplication(
         )
     )
 
-    await memory_manager._create_daily_summaries(physics_guild_id, PHYSICS_START_DATE, UTC)
+    await memory_manager._create_daily_summaries(PHYSICS_GUILD_ID, PHYSICS_START_DATE, UTC)
 
     call_args = mock_summary_client.generate_content.call_args
     prompt = call_args[1]["message"]
@@ -512,30 +439,28 @@ async def test_user_deduplication(
 
 
 async def test_ingest_message_adds_to_store(memory_manager: MemoryManager, fake_store: FakeStore) -> None:
-    physics_guild_id = fake_store.physics_guild_id
-
     message_date = date(2025, 7, 1)
     message = MessageNode(
         id=12345,
         channel_id=67890,
         author_id=11111,
-        guild_id=physics_guild_id,
+        guild_id=PHYSICS_GUILD_ID,
         content="Test message content for state-based test",
         mentioned_user_ids=[],
         created_at=datetime(2025, 7, 1, 12, 0, tzinfo=timezone.utc),
     )
 
-    initial_messages = await fake_store.get_chat_messages_for_date(physics_guild_id, message_date, UTC)
+    initial_messages = await fake_store.get_chat_messages_for_date(PHYSICS_GUILD_ID, message_date, UTC)
     initial_message_count = len(initial_messages)
 
     await memory_manager.ingest_message(message)
 
-    final_messages = await fake_store.get_chat_messages_for_date(physics_guild_id, message_date, UTC)
+    final_messages = await fake_store.get_chat_messages_for_date(PHYSICS_GUILD_ID, message_date, UTC)
     assert len(final_messages) == initial_message_count + 1
 
     added_message = final_messages[-1]
 
-    assert added_message.guild_id == physics_guild_id
+    assert added_message.guild_id == PHYSICS_GUILD_ID
     assert added_message.channel_id == message.channel_id
     assert added_message.user_id == message.author_id
     assert added_message.message_text == message.content
@@ -543,17 +468,14 @@ async def test_ingest_message_adds_to_store(memory_manager: MemoryManager, fake_
 
 
 async def test_get_memories_batch_processing_multiple_users(
-    memory_manager: MemoryManager, fake_store: FakeStore
+    memory_manager: MemoryManager,
 ) -> None:
-    physics_guild_id = fake_store.physics_guild_id
-    physicist_ids = fake_store.physicist_ids
-
-    user_ids = [physicist_ids["Einstein"], physicist_ids["Bohr"], physicist_ids["Planck"]]
+    user_ids = [PHYSICIST_IDS["Einstein"], PHYSICIST_IDS["Bohr"], PHYSICIST_IDS["Planck"]]
 
     with patch.object(memory_manager, "_build_member_memory", new_callable=AsyncMock) as mock_build:
         mock_build.side_effect = lambda guild_id, user_id: f"Combined memory for {user_id}"
 
-        result = await memory_manager.get_memories(physics_guild_id, user_ids)
+        result = await memory_manager.get_memories(PHYSICS_GUILD_ID, user_ids)
 
         assert isinstance(result, dict)
         assert len(result) == 3
@@ -563,11 +485,9 @@ async def test_get_memories_batch_processing_multiple_users(
 
 
 async def test_get_memories_empty_user_list_returns_empty_dict(
-    memory_manager: MemoryManager, fake_store: FakeStore, mock_summary_client: Mock, mock_alias_client: Mock
+    memory_manager: MemoryManager, mock_summary_client: Mock, mock_alias_client: Mock
 ) -> None:
-    physics_guild_id = fake_store.physics_guild_id
-
-    result = await memory_manager.get_memories(physics_guild_id, [])
+    result = await memory_manager.get_memories(PHYSICS_GUILD_ID, [])
 
     assert result == {}
     mock_summary_client.generate_content.assert_not_called()
@@ -577,26 +497,22 @@ async def test_get_memories_empty_user_list_returns_empty_dict(
 async def test_daily_summary_blocked_returns_empty(
     memory_manager: MemoryManager, fake_store: FakeStore, mock_summary_client: Mock
 ) -> None:
-    physics_guild_id = fake_store.physics_guild_id
-
     historical_date = date(1905, 3, 3)
     blocked_reason = "PROHIBITED_CONTENT"
 
     mock_summary_client.generate_content = AsyncMock(side_effect=BlockedException(reason=blocked_reason))
 
-    result = await memory_manager._daily_summary(physics_guild_id, historical_date)
+    result = await memory_manager._daily_summary(PHYSICS_GUILD_ID, historical_date)
 
     assert result == {}, "Blocked summaries should return empty dict"
     mock_summary_client.generate_content.assert_awaited_once()
-    stored = await fake_store.get_daily_summaries(physics_guild_id, historical_date)
+    stored = await fake_store.get_daily_summaries(PHYSICS_GUILD_ID, historical_date)
     assert stored == {}
 
 
 async def test_daily_summary_failure_doesnt_block_other_dates(
-    mock_memory_manager: MemoryManager, user_resolver: FakeUserResolver
+    mock_memory_manager: MemoryManager,
 ) -> None:
-    physics_guild_id = user_resolver.physics_guild_id
-    physicist_ids = user_resolver.physicist_ids
     all_dates = [SUMMARY_WINDOW_END - timedelta(days=i) for i in range(7)]
 
     failing_date = all_dates[1]
@@ -606,27 +522,22 @@ async def test_daily_summary_failure_doesnt_block_other_dates(
         if for_date == failing_date:
             raise ValueError("AI service unavailable for this date")
         elif for_date == successful_date:
-            return {physicist_ids["Einstein"]: "Successful summary"}
+            return {PHYSICIST_IDS["Einstein"]: "Successful summary"}
         return {}
 
     with patch.object(mock_memory_manager, "_daily_summary", side_effect=daily_summary_side_effect):
-        results = await mock_memory_manager._fetch_all_daily_summaries(physics_guild_id, all_dates)
+        results = await mock_memory_manager._fetch_all_daily_summaries(PHYSICS_GUILD_ID, all_dates)
 
         assert successful_date in results
-        assert results[successful_date] == {physicist_ids["Einstein"]: "Successful summary"}
+        assert results[successful_date] == {PHYSICIST_IDS["Einstein"]: "Successful summary"}
         if failing_date in results:
             assert results[failing_date] == {}
 
 
-async def test_merge_failure_isolated_per_user(
-    mock_memory_manager: MemoryManager, user_resolver: FakeUserResolver, mock_store: Mock
-) -> None:
-    physics_guild_id = user_resolver.physics_guild_id
-    physicist_ids = user_resolver.physicist_ids
-
-    einstein_id = physicist_ids["Einstein"]
-    bohr_id = physicist_ids["Bohr"]
-    planck_id = physicist_ids["Planck"]
+async def test_merge_failure_isolated_per_user(mock_memory_manager: MemoryManager, mock_store: Mock) -> None:
+    einstein_id = PHYSICIST_IDS["Einstein"]
+    bohr_id = PHYSICIST_IDS["Bohr"]
+    planck_id = PHYSICIST_IDS["Planck"]
     user_ids = [einstein_id, bohr_id, planck_id]
 
     mock_store.get_user_facts = AsyncMock(
@@ -658,7 +569,7 @@ async def test_merge_failure_isolated_per_user(
         ),
         patch.object(mock_memory_manager, "_merge_context", side_effect=merge_context_side_effect),
     ):
-        results = await mock_memory_manager.get_memories(physics_guild_id, user_ids)
+        results = await mock_memory_manager.get_memories(PHYSICS_GUILD_ID, user_ids)
 
         assert einstein_id in results
         assert results[einstein_id] == f"Merged context for {einstein_id}"
@@ -669,14 +580,11 @@ async def test_merge_failure_isolated_per_user(
 
 
 async def test_context_merge_failure_isolated_per_user(
-    mock_memory_manager: MemoryManager, user_resolver: FakeUserResolver
+    mock_memory_manager: MemoryManager,
 ) -> None:
-    physics_guild_id = user_resolver.physics_guild_id
-    physicist_ids = user_resolver.physicist_ids
-
-    einstein_id = physicist_ids["Einstein"]
-    bohr_id = physicist_ids["Bohr"]
-    planck_id = physicist_ids["Planck"]
+    einstein_id = PHYSICIST_IDS["Einstein"]
+    bohr_id = PHYSICIST_IDS["Bohr"]
+    planck_id = PHYSICIST_IDS["Planck"]
 
     async def merge_context_side_effect(
         guild_id: int, user_id: int, facts: str | None, daily_summaries: dict[date, str]
@@ -687,13 +595,13 @@ async def test_context_merge_failure_isolated_per_user(
 
     with patch.object(mock_memory_manager, "_merge_context", side_effect=merge_context_side_effect):
         einstein_result = await mock_memory_manager._create_user_memory(
-            physics_guild_id, einstein_id, "Einstein facts", {SUMMARY_WINDOW_END: "Einstein current"}
+            PHYSICS_GUILD_ID, einstein_id, "Einstein facts", {SUMMARY_WINDOW_END: "Einstein current"}
         )
         bohr_result = await mock_memory_manager._create_user_memory(
-            physics_guild_id, bohr_id, "Bohr facts", {SUMMARY_WINDOW_END: "Bohr current"}
+            PHYSICS_GUILD_ID, bohr_id, "Bohr facts", {SUMMARY_WINDOW_END: "Bohr current"}
         )
         planck_result = await mock_memory_manager._create_user_memory(
-            physics_guild_id, planck_id, "Planck facts", {SUMMARY_WINDOW_END: "Planck current"}
+            PHYSICS_GUILD_ID, planck_id, "Planck facts", {SUMMARY_WINDOW_END: "Planck current"}
         )
 
         assert einstein_result == f"Merged context for {einstein_id}"
@@ -704,12 +612,9 @@ async def test_context_merge_failure_isolated_per_user(
 async def test_current_day_vs_historical_day_cache_separation(
     memory_manager: MemoryManager, fake_store: FakeStore, mock_summary_client: Mock, redis_cache: NullRedisCache
 ) -> None:
-    physics_guild_id = fake_store.physics_guild_id
-    physicist_ids = fake_store.physicist_ids
-
     today = date(1905, 3, 6)
     yesterday = date(1905, 3, 5)
-    einstein_id = physicist_ids["Einstein"]
+    einstein_id = PHYSICIST_IDS["Einstein"]
 
     mock_summary_client.generate_content = AsyncMock(
         return_value=DailySummaries(summaries=[UserSummary(user_id=einstein_id, summary="Einstein discussed physics")])
@@ -718,82 +623,65 @@ async def test_current_day_vs_historical_day_cache_separation(
     with patch("memory_manager.datetime", side_effect=datetime) as mock_datetime:
         mock_datetime.now.return_value = datetime(1905, 3, 6, 12, 0, tzinfo=timezone.utc)
 
-        await memory_manager._daily_summary(physics_guild_id, today)
-        yesterday_result = await memory_manager._daily_summary(physics_guild_id, yesterday)
+        await memory_manager._daily_summary(PHYSICS_GUILD_ID, today)
+        yesterday_result = await memory_manager._daily_summary(PHYSICS_GUILD_ID, yesterday)
 
-        redis_today = await redis_cache.get_daily_summary(physics_guild_id, today)
+        redis_today = await redis_cache.get_daily_summary(PHYSICS_GUILD_ID, today)
         assert redis_today is not None
-        stored_today = await fake_store.get_daily_summaries(physics_guild_id, today)
+        stored_today = await fake_store.get_daily_summaries(PHYSICS_GUILD_ID, today)
         assert stored_today == {}
 
-        redis_yesterday = await redis_cache.get_daily_summary(physics_guild_id, yesterday)
+        redis_yesterday = await redis_cache.get_daily_summary(PHYSICS_GUILD_ID, yesterday)
         assert redis_yesterday is None
-        stored_yesterday = await fake_store.get_daily_summaries(physics_guild_id, yesterday)
+        stored_yesterday = await fake_store.get_daily_summaries(PHYSICS_GUILD_ID, yesterday)
         assert stored_yesterday == yesterday_result
 
 
-async def test_context_merge_content_based_hashing(
-    memory_manager: MemoryManager, fake_store: FakeStore, mock_merge_client: Mock
-) -> None:
-    physics_guild_id = fake_store.physics_guild_id
-    physicist_ids = fake_store.physicist_ids
-
+async def test_context_merge_content_based_hashing(memory_manager: MemoryManager, mock_merge_client: Mock) -> None:
     daily_summaries = {date(1905, 3, 5): "Summary A", date(1905, 3, 4): "Summary B"}
     facts = "Test facts"
-    user_id = physicist_ids["Einstein"]
+    user_id = PHYSICIST_IDS["Einstein"]
     mock_merge_client.generate_content.return_value = MemoryContext(context="Merged Summary")
 
-    await memory_manager._merge_context(physics_guild_id, user_id, facts, daily_summaries)
-    await memory_manager._merge_context(physics_guild_id, user_id, facts, daily_summaries)
+    await memory_manager._merge_context(PHYSICS_GUILD_ID, user_id, facts, daily_summaries)
+    await memory_manager._merge_context(PHYSICS_GUILD_ID, user_id, facts, daily_summaries)
 
     mock_merge_client.generate_content.assert_called_once()
 
 
-async def test_context_cache_with_content_hashing(
-    memory_manager: MemoryManager, fake_store: FakeStore, mock_merge_client: Mock
-) -> None:
-    physics_guild_id = fake_store.physics_guild_id
-    physicist_ids = fake_store.physicist_ids
-
+async def test_context_cache_with_content_hashing(memory_manager: MemoryManager, mock_merge_client: Mock) -> None:
     facts = "Facts"
     current_day = "Current Day"
     historical = "Historical"
-    user_id = physicist_ids["Einstein"]
+    user_id = PHYSICIST_IDS["Einstein"]
     mock_merge_client.generate_content.return_value = MemoryContext(context="Merged Context")
 
     daily_summaries = {
         datetime.now(timezone.utc).date(): current_day,
         datetime.now(timezone.utc).date() - timedelta(days=1): historical,
     }
-    await memory_manager._merge_context(physics_guild_id, user_id, facts, daily_summaries)
-    await memory_manager._merge_context(physics_guild_id, user_id, facts, daily_summaries)
+    await memory_manager._merge_context(PHYSICS_GUILD_ID, user_id, facts, daily_summaries)
+    await memory_manager._merge_context(PHYSICS_GUILD_ID, user_id, facts, daily_summaries)
 
     mock_merge_client.generate_content.assert_called_once()
 
 
-async def test_single_source_memory_skips_ai_merge(
-    mock_memory_manager: MemoryManager, user_resolver: FakeUserResolver, mock_merge_client: Mock
-) -> None:
-    physics_guild_id = user_resolver.physics_guild_id
-    physicist_ids = user_resolver.physicist_ids
-
+async def test_single_source_memory_skips_ai_merge(mock_memory_manager: MemoryManager, mock_merge_client: Mock) -> None:
     facts = "Just the facts"
-    user_id = physicist_ids["Einstein"]
+    user_id = PHYSICIST_IDS["Einstein"]
 
-    result = await mock_memory_manager._create_user_memory(physics_guild_id, user_id, facts, {})
+    result = await mock_memory_manager._create_user_memory(PHYSICS_GUILD_ID, user_id, facts, {})
 
     assert result == facts
     mock_merge_client.generate_content.assert_not_called()
 
 
 async def test_merge_failure_cascading_fallback_priority(
-    mock_memory_manager: MemoryManager, user_resolver: FakeUserResolver, mock_merge_client: Mock
+    mock_memory_manager: MemoryManager, mock_merge_client: Mock
 ) -> None:
     """Test fallback hierarchy: facts -> most recent daily summary -> None."""
-    physics_guild_id = user_resolver.physics_guild_id
-    physicist_ids = user_resolver.physicist_ids
 
-    user_id = physicist_ids["Einstein"]
+    user_id = PHYSICIST_IDS["Einstein"]
     facts = "Facts are most important"
     recent_summary = "Recent daily summary"
     older_summary = "Older daily summary"
@@ -801,20 +689,19 @@ async def test_merge_failure_cascading_fallback_priority(
     mock_merge_client.generate_content.side_effect = Exception("AI merge failed")
 
     daily_summaries = {date(2025, 1, 3): recent_summary, date(2025, 1, 1): older_summary}
-    result1 = await mock_memory_manager._create_user_memory(physics_guild_id, user_id, facts, daily_summaries)
+    result1 = await mock_memory_manager._create_user_memory(PHYSICS_GUILD_ID, user_id, facts, daily_summaries)
     assert result1 == facts
 
-    result2 = await mock_memory_manager._create_user_memory(physics_guild_id, user_id, None, daily_summaries)
+    result2 = await mock_memory_manager._create_user_memory(PHYSICS_GUILD_ID, user_id, None, daily_summaries)
     assert result2 == recent_summary
 
-    result3 = await mock_memory_manager._create_user_memory(physics_guild_id, user_id, None, {})
+    result3 = await mock_memory_manager._create_user_memory(PHYSICS_GUILD_ID, user_id, None, {})
     assert result3 is None
 
 
 async def test_fetch_all_daily_summaries_uses_asyncio_gather(
-    memory_manager: MemoryManager, fake_store: FakeStore
+    memory_manager: MemoryManager,
 ) -> None:
-    physics_guild_id = fake_store.physics_guild_id
     all_dates = [SUMMARY_WINDOW_END - timedelta(days=i) for i in range(7)]
 
     async def slow_daily_summary(*args: object, **kwargs: object) -> dict[int, str]:
@@ -823,7 +710,7 @@ async def test_fetch_all_daily_summaries_uses_asyncio_gather(
 
     with patch.object(memory_manager, "_daily_summary", side_effect=slow_daily_summary) as mock_daily_summary:
         start_time = asyncio.get_event_loop().time()
-        await memory_manager._fetch_all_daily_summaries(physics_guild_id, all_dates)
+        await memory_manager._fetch_all_daily_summaries(PHYSICS_GUILD_ID, all_dates)
         end_time = asyncio.get_event_loop().time()
 
         assert mock_daily_summary.call_count == len(all_dates)
@@ -831,11 +718,9 @@ async def test_fetch_all_daily_summaries_uses_asyncio_gather(
 
 
 async def test_get_memories_merges_users_concurrently(memory_manager: MemoryManager, fake_store: FakeStore) -> None:
-    physics_guild_id = fake_store.physics_guild_id
-    physicist_ids = fake_store.physicist_ids
     all_dates = [SUMMARY_WINDOW_END - timedelta(days=i) for i in range(7)]
 
-    user_ids = [physicist_ids["Einstein"], physicist_ids["Bohr"], physicist_ids["Planck"]]
+    user_ids = [PHYSICIST_IDS["Einstein"], PHYSICIST_IDS["Bohr"], PHYSICIST_IDS["Planck"]]
     daily_summaries_by_date = {all_dates[1]: {uid: "Summary" for uid in user_ids}}
 
     fake_store.get_user_facts = AsyncMock(side_effect=lambda guild_id, user_id: f"Facts for {user_id}")
@@ -854,18 +739,15 @@ async def test_get_memories_merges_users_concurrently(memory_manager: MemoryMana
         patch.object(memory_manager, "_merge_context", side_effect=slow_merge_context) as mock_merge,
     ):
         start_time = asyncio.get_event_loop().time()
-        await memory_manager.get_memories(physics_guild_id, user_ids)
+        await memory_manager.get_memories(PHYSICS_GUILD_ID, user_ids)
         end_time = asyncio.get_event_loop().time()
 
         assert mock_merge.call_count == len(user_ids)
         assert end_time - start_time < 0.2
 
 
-async def test_user_memory_creation_concurrent(memory_manager: MemoryManager, fake_store: FakeStore) -> None:
-    physics_guild_id = fake_store.physics_guild_id
-    physicist_ids = fake_store.physicist_ids
-
-    user_ids = [physicist_ids["Einstein"], physicist_ids["Bohr"], physicist_ids["Planck"]]
+async def test_user_memory_creation_concurrent(memory_manager: MemoryManager) -> None:
+    user_ids = [PHYSICIST_IDS["Einstein"], PHYSICIST_IDS["Bohr"], PHYSICIST_IDS["Planck"]]
 
     async def slow_create_user_memory(
         guild_id: int, user_id: int, facts: str | None, daily_summaries: dict[date, str]
@@ -878,48 +760,42 @@ async def test_user_memory_creation_concurrent(memory_manager: MemoryManager, fa
         patch.object(memory_manager, "_create_user_memory", side_effect=slow_create_user_memory),
     ):
         start_time = asyncio.get_event_loop().time()
-        await memory_manager.get_memories(physics_guild_id, user_ids)
+        await memory_manager.get_memories(PHYSICS_GUILD_ID, user_ids)
         end_time = asyncio.get_event_loop().time()
 
         assert end_time - start_time < 0.2
 
 
-async def test_complex_mixed_failure_scenario(memory_manager: MemoryManager, fake_store: FakeStore) -> None:
-    physics_guild_id = fake_store.physics_guild_id
-    physicist_ids = fake_store.physicist_ids
-
-    user_ids = [physicist_ids["Einstein"], physicist_ids["Bohr"], physicist_ids["Planck"]]
+async def test_complex_mixed_failure_scenario(memory_manager: MemoryManager) -> None:
+    user_ids = [PHYSICIST_IDS["Einstein"], PHYSICIST_IDS["Bohr"], PHYSICIST_IDS["Planck"]]
 
     per_member = {
-        physicist_ids["Einstein"]: "Einstein facts",
-        physicist_ids["Bohr"]: "Bohr current day summary",
-        physicist_ids["Planck"]: "Planck historical",
+        PHYSICIST_IDS["Einstein"]: "Einstein facts",
+        PHYSICIST_IDS["Bohr"]: "Bohr current day summary",
+        PHYSICIST_IDS["Planck"]: "Planck historical",
     }
 
     with patch.object(memory_manager, "_build_member_memory", new_callable=AsyncMock) as mock_build:
         mock_build.side_effect = lambda guild_id, user_id: per_member[user_id]
 
-        results = await memory_manager.get_memories(physics_guild_id, user_ids)
+        results = await memory_manager.get_memories(PHYSICS_GUILD_ID, user_ids)
 
         assert len(results) == 3
-        assert results[physicist_ids["Einstein"]] == "Einstein facts"
-        assert results[physicist_ids["Bohr"]] == "Bohr current day summary"
-        assert results[physicist_ids["Planck"]] == "Planck historical"
+        assert results[PHYSICIST_IDS["Einstein"]] == "Einstein facts"
+        assert results[PHYSICIST_IDS["Bohr"]] == "Bohr current day summary"
+        assert results[PHYSICIST_IDS["Planck"]] == "Planck historical"
 
 
 async def test_daily_summary_cache_prevents_redundant_ai_calls(
-    memory_manager: MemoryManager, fake_store: FakeStore, mock_summary_client: Mock
+    memory_manager: MemoryManager, mock_summary_client: Mock
 ) -> None:
-    physics_guild_id = fake_store.physics_guild_id
-    physicist_ids = fake_store.physicist_ids
-
     test_date = date(1905, 3, 3)
 
     mock_summary_client.generate_content = AsyncMock(
         return_value=DailySummaries(
             summaries=[
                 UserSummary(
-                    user_id=physicist_ids["Einstein"],
+                    user_id=PHYSICIST_IDS["Einstein"],
                     summary="Einstein discussed photoelectric effect and quantum theory",
                 )
             ]
@@ -928,29 +804,26 @@ async def test_daily_summary_cache_prevents_redundant_ai_calls(
 
     with patch("memory_manager.datetime", side_effect=datetime) as mock_datetime:
         mock_datetime.now.return_value = datetime(1905, 3, 3, 11, 0, tzinfo=timezone.utc)
-        await memory_manager._daily_summary(physics_guild_id, test_date)
+        await memory_manager._daily_summary(PHYSICS_GUILD_ID, test_date)
         mock_summary_client.generate_content.assert_called_once()
 
         mock_summary_client.generate_content.reset_mock()
 
         mock_datetime.now.return_value = datetime(1905, 3, 3, 11, 30, tzinfo=timezone.utc)
-        await memory_manager._daily_summary(physics_guild_id, test_date)
-        await memory_manager._daily_summary(physics_guild_id, test_date)
-        await memory_manager._daily_summary(physics_guild_id, test_date)
+        await memory_manager._daily_summary(PHYSICS_GUILD_ID, test_date)
+        await memory_manager._daily_summary(PHYSICS_GUILD_ID, test_date)
+        await memory_manager._daily_summary(PHYSICS_GUILD_ID, test_date)
 
         mock_summary_client.generate_content.assert_not_called()
 
 
 async def test_context_merge_cache_prevents_redundant_ai_calls(
-    memory_manager: MemoryManager, fake_store: FakeStore, mock_merge_client: Mock
+    memory_manager: MemoryManager, mock_merge_client: Mock
 ) -> None:
-    physics_guild_id = fake_store.physics_guild_id
-    physicist_ids = fake_store.physicist_ids
-
     facts = "Test facts"
     current_day = "Current day summary"
     historical = "Historical summary"
-    user_id = physicist_ids["Einstein"]
+    user_id = PHYSICIST_IDS["Einstein"]
 
     mock_merge_client.generate_content = AsyncMock(return_value=MemoryContext(context="Merged context"))
 
@@ -958,20 +831,15 @@ async def test_context_merge_cache_prevents_redundant_ai_calls(
         datetime.now(timezone.utc).date(): current_day,
         datetime.now(timezone.utc).date() - timedelta(days=1): historical,
     }
-    await memory_manager._merge_context(physics_guild_id, user_id, facts, daily_summaries)
-    await memory_manager._merge_context(physics_guild_id, user_id, facts, daily_summaries)
-    await memory_manager._merge_context(physics_guild_id, user_id, facts, daily_summaries)
+    await memory_manager._merge_context(PHYSICS_GUILD_ID, user_id, facts, daily_summaries)
+    await memory_manager._merge_context(PHYSICS_GUILD_ID, user_id, facts, daily_summaries)
+    await memory_manager._merge_context(PHYSICS_GUILD_ID, user_id, facts, daily_summaries)
 
     mock_merge_client.generate_content.assert_called_once()
 
 
-async def test_cache_invalidation_on_content_change(
-    memory_manager: MemoryManager, fake_store: FakeStore, mock_merge_client: Mock
-) -> None:
-    physics_guild_id = fake_store.physics_guild_id
-    physicist_ids = fake_store.physicist_ids
-
-    user_id = physicist_ids["Einstein"]
+async def test_cache_invalidation_on_content_change(memory_manager: MemoryManager, mock_merge_client: Mock) -> None:
+    user_id = PHYSICIST_IDS["Einstein"]
     original_facts = "Original facts"
     updated_facts = "Updated facts"
     current_day = "Current day summary"
@@ -983,8 +851,8 @@ async def test_cache_invalidation_on_content_change(
         datetime.now(timezone.utc).date(): current_day,
         datetime.now(timezone.utc).date() - timedelta(days=1): historical,
     }
-    await memory_manager._merge_context(physics_guild_id, user_id, original_facts, daily_summaries)
-    await memory_manager._merge_context(physics_guild_id, user_id, updated_facts, daily_summaries)
+    await memory_manager._merge_context(PHYSICS_GUILD_ID, user_id, original_facts, daily_summaries)
+    await memory_manager._merge_context(PHYSICS_GUILD_ID, user_id, updated_facts, daily_summaries)
 
     assert mock_merge_client.generate_content.call_count == 2
 
@@ -992,11 +860,8 @@ async def test_cache_invalidation_on_content_change(
 async def test_date_transition_cache_behavior(
     memory_manager: MemoryManager, fake_store: FakeStore, mock_summary_client: Mock, redis_cache: NullRedisCache
 ) -> None:
-    physics_guild_id = fake_store.physics_guild_id
-    physicist_ids = fake_store.physicist_ids
-
     transition_date = date(1905, 3, 4)
-    einstein_id = physicist_ids["Einstein"]
+    einstein_id = PHYSICIST_IDS["Einstein"]
     expected_summaries = {einstein_id: "Einstein discussed relativity and mass-energy equivalence"}
 
     mock_summary_client.generate_content = AsyncMock(
@@ -1012,48 +877,40 @@ async def test_date_transition_cache_behavior(
 
     with patch("memory_manager.datetime", side_effect=datetime) as mock_datetime:
         mock_datetime.now.return_value = datetime(1905, 3, 4, 23, 59, tzinfo=timezone.utc)
-        result1 = await memory_manager._daily_summary(physics_guild_id, transition_date)
+        result1 = await memory_manager._daily_summary(PHYSICS_GUILD_ID, transition_date)
         assert result1 == expected_summaries
 
-        redis_data = await redis_cache.get_daily_summary(physics_guild_id, transition_date)
+        redis_data = await redis_cache.get_daily_summary(PHYSICS_GUILD_ID, transition_date)
         assert redis_data is not None
         assert redis_data[0] == expected_summaries
 
         mock_summary_client.generate_content.reset_mock()
 
         mock_datetime.now.return_value = datetime(1905, 3, 5, 0, 1, tzinfo=timezone.utc)
-        result2 = await memory_manager._daily_summary(physics_guild_id, transition_date)
+        result2 = await memory_manager._daily_summary(PHYSICS_GUILD_ID, transition_date)
         assert result2 == expected_summaries
 
         mock_summary_client.generate_content.assert_called_once()
 
-        db_data = await fake_store.get_daily_summaries(physics_guild_id, transition_date)
+        db_data = await fake_store.get_daily_summaries(PHYSICS_GUILD_ID, transition_date)
         assert db_data == expected_summaries
 
 
-async def test_empty_date_range_handling(
-    memory_manager: MemoryManager, fake_store: FakeStore, mock_summary_client: Mock
-) -> None:
-    physics_guild_id = fake_store.physics_guild_id
-
+async def test_empty_date_range_handling(memory_manager: MemoryManager, mock_summary_client: Mock) -> None:
     empty_dates = []
 
-    result = await memory_manager._fetch_all_daily_summaries(physics_guild_id, empty_dates)
+    result = await memory_manager._fetch_all_daily_summaries(PHYSICS_GUILD_ID, empty_dates)
     assert result == {}
     mock_summary_client.generate_content.assert_not_called()
 
 
-async def test_future_date_handling(
-    memory_manager: MemoryManager, fake_store: FakeStore, mock_summary_client: Mock
-) -> None:
-    physics_guild_id = fake_store.physics_guild_id
-
+async def test_future_date_handling(memory_manager: MemoryManager, mock_summary_client: Mock) -> None:
     future_date = date(2025, 12, 31)
 
     with patch("memory_manager.datetime", side_effect=datetime) as mock_datetime:
         mock_datetime.now.return_value = datetime(1905, 3, 3, 12, 0, tzinfo=timezone.utc)
 
-        result = await memory_manager._daily_summary(physics_guild_id, future_date)
+        result = await memory_manager._daily_summary(PHYSICS_GUILD_ID, future_date)
 
         assert result == {}
         mock_summary_client.generate_content.assert_not_called()
@@ -1062,19 +919,16 @@ async def test_future_date_handling(
 async def test_historical_date_database_hit(
     memory_manager: MemoryManager, fake_store: FakeStore, mock_summary_client: Mock
 ) -> None:
-    physics_guild_id = fake_store.physics_guild_id
-    physicist_ids = fake_store.physicist_ids
-
     physics_date = date(1905, 3, 4)
-    einstein_id = physicist_ids["Einstein"]
+    einstein_id = PHYSICIST_IDS["Einstein"]
     expected_summaries = {einstein_id: "Einstein discussed photoelectric effect"}
 
-    await fake_store.save_daily_summaries(physics_guild_id, physics_date, expected_summaries)
+    await fake_store.save_daily_summaries(PHYSICS_GUILD_ID, physics_date, expected_summaries)
 
     with patch("memory_manager.datetime", side_effect=datetime) as mock_datetime:
         mock_datetime.now.return_value = datetime(1905, 3, 5, 12, 0, tzinfo=timezone.utc)
 
-        result = await memory_manager._daily_summary(physics_guild_id, physics_date)
+        result = await memory_manager._daily_summary(PHYSICS_GUILD_ID, physics_date)
 
         assert result == expected_summaries
         mock_summary_client.generate_content.assert_not_called()
@@ -1083,11 +937,8 @@ async def test_historical_date_database_hit(
 async def test_historical_date_database_miss_generates_and_saves(
     memory_manager: MemoryManager, fake_store: FakeStore, mock_summary_client: Mock
 ) -> None:
-    physics_guild_id = fake_store.physics_guild_id
-    physicist_ids = fake_store.physicist_ids
-
     physics_discussion_date = date(1905, 3, 3)
-    einstein_id = physicist_ids["Einstein"]
+    einstein_id = PHYSICIST_IDS["Einstein"]
     generated_summaries = {einstein_id: "Einstein discussed photoelectric effect"}
 
     mock_summary_client.generate_content = AsyncMock(
@@ -1099,42 +950,37 @@ async def test_historical_date_database_miss_generates_and_saves(
     with patch("memory_manager.datetime", side_effect=datetime) as mock_datetime:
         mock_datetime.now.return_value = datetime(1905, 3, 4, 12, 0, tzinfo=timezone.utc)
 
-        result = await memory_manager._daily_summary(physics_guild_id, physics_discussion_date)
+        result = await memory_manager._daily_summary(PHYSICS_GUILD_ID, physics_discussion_date)
 
         assert result == generated_summaries
         mock_summary_client.generate_content.assert_called_once()
 
-        saved_summaries = await fake_store.get_daily_summaries(physics_guild_id, physics_discussion_date)
+        saved_summaries = await fake_store.get_daily_summaries(PHYSICS_GUILD_ID, physics_discussion_date)
         assert saved_summaries == generated_summaries
 
 
 async def test_historical_date_no_messages_skips_database_and_llm(
     memory_manager: MemoryManager, fake_store: FakeStore, mock_summary_client: Mock
 ) -> None:
-    physics_guild_id = fake_store.physics_guild_id
-
     historical_date = date(1905, 3, 2)
 
     with patch("memory_manager.datetime", side_effect=datetime) as mock_datetime:
         mock_datetime.now.return_value = datetime(1905, 3, 3, 12, 0, tzinfo=timezone.utc)
 
-        result = await memory_manager._daily_summary(physics_guild_id, historical_date)
+        result = await memory_manager._daily_summary(PHYSICS_GUILD_ID, historical_date)
 
         assert result == {}
         mock_summary_client.generate_content.assert_not_called()
 
-        has_messages = await fake_store.has_chat_messages_for_date(physics_guild_id, historical_date, UTC)
+        has_messages = await fake_store.has_chat_messages_for_date(PHYSICS_GUILD_ID, historical_date, UTC)
         assert not has_messages
 
 
 async def test_current_day_cold_miss_builds_synchronously(
-    memory_manager: MemoryManager, fake_store: FakeStore, mock_summary_client: Mock, redis_cache: NullRedisCache
+    memory_manager: MemoryManager, mock_summary_client: Mock, redis_cache: NullRedisCache
 ) -> None:
-    physics_guild_id = fake_store.physics_guild_id
-    physicist_ids = fake_store.physicist_ids
-
     today = date(1905, 3, 3)
-    einstein_id = physicist_ids["Einstein"]
+    einstein_id = PHYSICIST_IDS["Einstein"]
     generated = {einstein_id: "Einstein discussed photoelectric effect"}
 
     mock_summary_client.generate_content = AsyncMock(
@@ -1146,11 +992,11 @@ async def test_current_day_cold_miss_builds_synchronously(
     with patch("memory_manager.datetime", side_effect=datetime) as mock_datetime:
         mock_datetime.now.return_value = datetime(1905, 3, 3, 12, 0, tzinfo=timezone.utc)
 
-        result = await memory_manager._daily_summary(physics_guild_id, today)
+        result = await memory_manager._daily_summary(PHYSICS_GUILD_ID, today)
 
         assert result == generated
         mock_summary_client.generate_content.assert_called_once()
-        cached = await redis_cache.get_daily_summary(physics_guild_id, today)
+        cached = await redis_cache.get_daily_summary(PHYSICS_GUILD_ID, today)
         assert cached is not None
         assert cached[0] == generated
 
@@ -1158,11 +1004,8 @@ async def test_current_day_cold_miss_builds_synchronously(
 async def test_database_persistence_integration(
     memory_manager: MemoryManager, fake_store: FakeStore, mock_summary_client: Mock
 ) -> None:
-    physics_guild_id = fake_store.physics_guild_id
-    physicist_ids = fake_store.physicist_ids
-
     physics_date = date(1905, 3, 3)
-    einstein_id = physicist_ids["Einstein"]
+    einstein_id = PHYSICIST_IDS["Einstein"]
     generated_summaries = {einstein_id: "Einstein discussed photoelectric effect"}
 
     mock_summary_client.generate_content = AsyncMock(
@@ -1174,51 +1017,47 @@ async def test_database_persistence_integration(
     with patch("memory_manager.datetime", side_effect=datetime) as mock_datetime:
         mock_datetime.now.return_value = datetime(1905, 3, 4, 12, 0, tzinfo=timezone.utc)
 
-        result1 = await memory_manager._daily_summary(physics_guild_id, physics_date)
+        result1 = await memory_manager._daily_summary(PHYSICS_GUILD_ID, physics_date)
 
-        result2 = await memory_manager._daily_summary(physics_guild_id, physics_date)
+        result2 = await memory_manager._daily_summary(PHYSICS_GUILD_ID, physics_date)
 
         assert result1 == generated_summaries
         assert result2 == generated_summaries
         mock_summary_client.generate_content.assert_called_once()
 
-        stored_summaries = await fake_store.get_daily_summaries(physics_guild_id, physics_date)
+        stored_summaries = await fake_store.get_daily_summaries(PHYSICS_GUILD_ID, physics_date)
         assert stored_summaries == generated_summaries
 
 
 async def test_fresh_cache_returns_immediately_no_rebuild(
-    memory_manager: MemoryManager, fake_store: FakeStore, mock_summary_client: Mock, redis_cache: NullRedisCache
+    memory_manager: MemoryManager, mock_summary_client: Mock, redis_cache: NullRedisCache
 ) -> None:
     """A current-day entry fresher than the staleness threshold is reused without an AI call."""
-    physics_guild_id = fake_store.physics_guild_id
-    physicist_ids = fake_store.physicist_ids
-    einstein_id = physicist_ids["Einstein"]
+    einstein_id = PHYSICIST_IDS["Einstein"]
 
     with patch("memory_manager.datetime", side_effect=datetime) as mock_datetime:
         await redis_cache.set_daily_summary(
-            physics_guild_id,
+            PHYSICS_GUILD_ID,
             PHYSICS_START_DATE,
             {einstein_id: "Einstein discussed photoelectric effect"},
             datetime(1905, 3, 3, 10, 0, tzinfo=timezone.utc),
         )
 
         mock_datetime.now.return_value = datetime(1905, 3, 3, 10, 30, tzinfo=timezone.utc)
-        result = await memory_manager._daily_summary(physics_guild_id, PHYSICS_START_DATE)
+        result = await memory_manager._daily_summary(PHYSICS_GUILD_ID, PHYSICS_START_DATE)
 
         assert result == {einstein_id: "Einstein discussed photoelectric effect"}
         mock_summary_client.generate_content.assert_not_called()
 
 
 async def test_stale_cache_rebuilds_synchronously(
-    memory_manager: MemoryManager, fake_store: FakeStore, mock_summary_client: Mock, redis_cache: NullRedisCache
+    memory_manager: MemoryManager, mock_summary_client: Mock, redis_cache: NullRedisCache
 ) -> None:
-    physics_guild_id = fake_store.physics_guild_id
-    physicist_ids = fake_store.physicist_ids
-    einstein_id = physicist_ids["Einstein"]
+    einstein_id = PHYSICIST_IDS["Einstein"]
 
     with patch("memory_manager.datetime", side_effect=datetime) as mock_datetime:
         await redis_cache.set_daily_summary(
-            physics_guild_id,
+            PHYSICS_GUILD_ID,
             PHYSICS_START_DATE,
             {einstein_id: "Stale summary"},
             datetime(1905, 3, 3, 9, 0, tzinfo=timezone.utc),
@@ -1228,18 +1067,16 @@ async def test_stale_cache_rebuilds_synchronously(
         )
 
         mock_datetime.now.return_value = datetime(1905, 3, 3, 10, 30, tzinfo=timezone.utc)
-        result = await memory_manager._daily_summary(physics_guild_id, PHYSICS_START_DATE)
+        result = await memory_manager._daily_summary(PHYSICS_GUILD_ID, PHYSICS_START_DATE)
 
         assert result == {einstein_id: "Fresh summary"}
         mock_summary_client.generate_content.assert_called_once()
 
 
 async def test_concurrent_misses_coalesce_to_single_build(
-    memory_manager: MemoryManager, fake_store: FakeStore, mock_summary_client: Mock
+    memory_manager: MemoryManager, mock_summary_client: Mock
 ) -> None:
-    physics_guild_id = fake_store.physics_guild_id
-    physicist_ids = fake_store.physicist_ids
-    einstein_id = physicist_ids["Einstein"]
+    einstein_id = PHYSICIST_IDS["Einstein"]
 
     async def slow_generate(*args: object, **kwargs: object) -> DailySummaries:
         await asyncio.sleep(0.1)
@@ -1251,9 +1088,9 @@ async def test_concurrent_misses_coalesce_to_single_build(
         mock_datetime.now.return_value = datetime(1905, 3, 3, 12, 0, tzinfo=timezone.utc)
 
         results = await asyncio.gather(
-            memory_manager._daily_summary(physics_guild_id, PHYSICS_START_DATE),
-            memory_manager._daily_summary(physics_guild_id, PHYSICS_START_DATE),
-            memory_manager._daily_summary(physics_guild_id, PHYSICS_START_DATE),
+            memory_manager._daily_summary(PHYSICS_GUILD_ID, PHYSICS_START_DATE),
+            memory_manager._daily_summary(PHYSICS_GUILD_ID, PHYSICS_START_DATE),
+            memory_manager._daily_summary(PHYSICS_GUILD_ID, PHYSICS_START_DATE),
         )
 
     for result in results:
@@ -1262,31 +1099,27 @@ async def test_concurrent_misses_coalesce_to_single_build(
 
 
 async def test_timeout_serves_memory_latest(
-    mock_memory_manager_factory: partial[MemoryManager], user_resolver: FakeUserResolver, redis_cache: NullRedisCache
+    mock_memory_manager_factory: partial[MemoryManager], redis_cache: NullRedisCache
 ) -> None:
-    physics_guild_id = user_resolver.physics_guild_id
-    physicist_ids = user_resolver.physicist_ids
-    einstein_id = physicist_ids["Einstein"]
+    einstein_id = PHYSICIST_IDS["Einstein"]
 
     manager = mock_memory_manager_factory(timeout=0.05)
-    await redis_cache.set_memory(physics_guild_id, einstein_id, "fh", "sh", "previous merged memory")
+    await redis_cache.set_memory(PHYSICS_GUILD_ID, einstein_id, "fh", "sh", "previous merged memory")
 
     async def slow_build(guild_id: int, user_id: int) -> str:
         await asyncio.sleep(0.3)
         return "fresh merged memory"
 
     with patch.object(manager, "_build_member_memory", side_effect=slow_build):
-        result = await manager.get_memory(physics_guild_id, einstein_id)
+        result = await manager.get_memory(PHYSICS_GUILD_ID, einstein_id)
 
     assert result == "previous merged memory"
 
 
 async def test_timeout_without_latest_serves_facts(
-    mock_memory_manager_factory: partial[MemoryManager], user_resolver: FakeUserResolver, mock_store: Mock
+    mock_memory_manager_factory: partial[MemoryManager], mock_store: Mock
 ) -> None:
-    physics_guild_id = user_resolver.physics_guild_id
-    physicist_ids = user_resolver.physicist_ids
-    einstein_id = physicist_ids["Einstein"]
+    einstein_id = PHYSICIST_IDS["Einstein"]
 
     manager = mock_memory_manager_factory(timeout=0.05)
     mock_store.get_user_facts = AsyncMock(return_value="raw facts")
@@ -1296,20 +1129,17 @@ async def test_timeout_without_latest_serves_facts(
         return "fresh merged memory"
 
     with patch.object(manager, "_build_member_memory", side_effect=slow_build):
-        result = await manager.get_memory(physics_guild_id, einstein_id)
+        result = await manager.get_memory(PHYSICS_GUILD_ID, einstein_id)
 
     assert result == "raw facts"
 
 
 async def test_shielded_build_completes_after_timeout(
     mock_memory_manager_factory: partial[MemoryManager],
-    user_resolver: FakeUserResolver,
     mock_store: Mock,
     redis_cache: NullRedisCache,
 ) -> None:
-    physics_guild_id = user_resolver.physics_guild_id
-    physicist_ids = user_resolver.physicist_ids
-    einstein_id = physicist_ids["Einstein"]
+    einstein_id = PHYSICIST_IDS["Einstein"]
 
     manager = mock_memory_manager_factory(timeout=0.05)
     mock_store.get_user_facts = AsyncMock(return_value=None)
@@ -1322,36 +1152,32 @@ async def test_shielded_build_completes_after_timeout(
         return "warmed memory"
 
     with patch.object(manager, "_build_member_memory", side_effect=slow_build):
-        first = await manager.get_memory(physics_guild_id, einstein_id)
+        first = await manager.get_memory(PHYSICS_GUILD_ID, einstein_id)
         assert first is None
         await asyncio.wait_for(completed.wait(), timeout=1.0)
 
-    latest = await redis_cache.get_memory_latest(physics_guild_id, einstein_id)
+    latest = await redis_cache.get_memory_latest(PHYSICS_GUILD_ID, einstein_id)
     assert latest == "warmed memory"
 
 
 async def test_first_ever_user_returns_none(
-    mock_memory_manager_factory: partial[MemoryManager], user_resolver: FakeUserResolver, mock_store: Mock
+    mock_memory_manager_factory: partial[MemoryManager], mock_store: Mock
 ) -> None:
-    physics_guild_id = user_resolver.physics_guild_id
-    physicist_ids = user_resolver.physicist_ids
-    einstein_id = physicist_ids["Einstein"]
+    einstein_id = PHYSICIST_IDS["Einstein"]
 
     manager = mock_memory_manager_factory(timeout=None)
     mock_store.get_user_facts = AsyncMock(return_value=None)
 
     with patch.object(manager, "_fetch_all_daily_summaries", new_callable=AsyncMock, return_value={}):
-        result = await manager.get_memory(physics_guild_id, einstein_id)
+        result = await manager.get_memory(PHYSICS_GUILD_ID, einstein_id)
 
     assert result is None
 
 
 async def test_concurrent_member_reads_coalesce_to_single_build(
-    mock_memory_manager_factory: partial[MemoryManager], user_resolver: FakeUserResolver
+    mock_memory_manager_factory: partial[MemoryManager],
 ) -> None:
-    physics_guild_id = user_resolver.physics_guild_id
-    physicist_ids = user_resolver.physicist_ids
-    einstein_id = physicist_ids["Einstein"]
+    einstein_id = PHYSICIST_IDS["Einstein"]
 
     manager = mock_memory_manager_factory(timeout=None)
 
@@ -1361,9 +1187,9 @@ async def test_concurrent_member_reads_coalesce_to_single_build(
 
     with patch.object(manager, "_build_member_memory", side_effect=slow_build) as mock_build:
         results = await asyncio.gather(
-            manager.get_memory(physics_guild_id, einstein_id),
-            manager.get_memory(physics_guild_id, einstein_id),
-            manager.get_memory(physics_guild_id, einstein_id),
+            manager.get_memory(PHYSICS_GUILD_ID, einstein_id),
+            manager.get_memory(PHYSICS_GUILD_ID, einstein_id),
+            manager.get_memory(PHYSICS_GUILD_ID, einstein_id),
         )
 
     assert results == ["built", "built", "built"]
@@ -1372,30 +1198,27 @@ async def test_concurrent_member_reads_coalesce_to_single_build(
 
 async def test_merge_writes_both_keys_trivial_path_writes_neither(
     mock_memory_manager_factory: partial[MemoryManager],
-    user_resolver: FakeUserResolver,
     mock_merge_client: Mock,
     redis_cache: NullRedisCache,
 ) -> None:
     """A real merge populates the memory: and memory_latest: cache keys."""
-    physics_guild_id = user_resolver.physics_guild_id
-    physicist_ids = user_resolver.physicist_ids
-    einstein_id = physicist_ids["Einstein"]
+    einstein_id = PHYSICIST_IDS["Einstein"]
 
     manager = mock_memory_manager_factory(timeout=None)
     mock_merge_client.generate_content = AsyncMock(return_value=MemoryContext(context="merged"))
 
     await manager._create_user_memory(
-        physics_guild_id,
+        PHYSICS_GUILD_ID,
         einstein_id,
         "facts",
         {date(1905, 3, 3): "today", date(1905, 3, 2): "yesterday"},
     )
-    assert await redis_cache.get_memory_latest(physics_guild_id, einstein_id) is not None
+    assert await redis_cache.get_memory_latest(PHYSICS_GUILD_ID, einstein_id) is not None
 
-    bohr_id = physicist_ids["Bohr"]
-    result = await manager._create_user_memory(physics_guild_id, bohr_id, "just facts", {})
+    bohr_id = PHYSICIST_IDS["Bohr"]
+    result = await manager._create_user_memory(PHYSICS_GUILD_ID, bohr_id, "just facts", {})
     assert result == "just facts"
-    assert await redis_cache.get_memory_latest(physics_guild_id, bohr_id) is None
+    assert await redis_cache.get_memory_latest(PHYSICS_GUILD_ID, bohr_id) is None
 
 
 async def test_coalesce_dedups_inflight_and_replaces_when_done(
@@ -1423,12 +1246,10 @@ async def test_coalesce_dedups_inflight_and_replaces_when_done(
 
 
 async def test_extract_aliases_returns_aliases_for_each_user(
-    memory_manager: MemoryManager, fake_store: FakeStore, mock_alias_client: Mock
+    memory_manager: MemoryManager, mock_alias_client: Mock
 ) -> None:
-    physicist_ids = fake_store.physicist_ids
-
-    einstein_id = physicist_ids["Einstein"]
-    bohr_id = physicist_ids["Bohr"]
+    einstein_id = PHYSICIST_IDS["Einstein"]
+    bohr_id = PHYSICIST_IDS["Bohr"]
 
     async def extract_aliases(message: str, **kwargs: object) -> UserAliases:
         if "Albert" in message:
@@ -1448,12 +1269,8 @@ async def test_extract_aliases_returns_aliases_for_each_user(
     assert mock_alias_client.generate_content.call_count == 2
 
 
-async def test_extract_aliases_caches_by_facts_hash(
-    memory_manager: MemoryManager, fake_store: FakeStore, mock_alias_client: Mock
-) -> None:
-    physicist_ids = fake_store.physicist_ids
-
-    einstein_id = physicist_ids["Einstein"]
+async def test_extract_aliases_caches_by_facts_hash(memory_manager: MemoryManager, mock_alias_client: Mock) -> None:
+    einstein_id = PHYSICIST_IDS["Einstein"]
     facts = "He is Albert, a theoretical physicist"
 
     mock_alias_client.generate_content = AsyncMock(return_value=UserAliases(aliases=["Albert"]))
@@ -1465,11 +1282,9 @@ async def test_extract_aliases_caches_by_facts_hash(
 
 
 async def test_extract_aliases_cache_invalidates_on_facts_change(
-    memory_manager: MemoryManager, fake_store: FakeStore, mock_alias_client: Mock
+    memory_manager: MemoryManager, mock_alias_client: Mock
 ) -> None:
-    physicist_ids = fake_store.physicist_ids
-
-    einstein_id = physicist_ids["Einstein"]
+    einstein_id = PHYSICIST_IDS["Einstein"]
 
     mock_alias_client.generate_content = AsyncMock(return_value=UserAliases(aliases=["Albert"]))
 
@@ -1488,12 +1303,10 @@ async def test_extract_aliases_empty_input_returns_empty(
 
 
 async def test_extract_aliases_partial_failure_returns_successful(
-    memory_manager: MemoryManager, fake_store: FakeStore, mock_alias_client: Mock
+    memory_manager: MemoryManager, mock_alias_client: Mock
 ) -> None:
-    physicist_ids = fake_store.physicist_ids
-
-    einstein_id = physicist_ids["Einstein"]
-    bohr_id = physicist_ids["Bohr"]
+    einstein_id = PHYSICIST_IDS["Einstein"]
+    bohr_id = PHYSICIST_IDS["Bohr"]
 
     call_count = 0
 
@@ -1520,10 +1333,7 @@ async def test_extract_aliases_partial_failure_returns_successful(
 async def test_daily_summaries_include_aliases_in_prompt(
     memory_manager: MemoryManager, fake_store: FakeStore, mock_summary_client: Mock, mock_alias_client: Mock
 ) -> None:
-    physics_guild_id = fake_store.physics_guild_id
-    physicist_ids = fake_store.physicist_ids
-
-    einstein_id = physicist_ids["Einstein"]
+    einstein_id = PHYSICIST_IDS["Einstein"]
     test_date = date(1905, 3, 3)
 
     fake_store._user_facts[einstein_id] = "He is Albert, a theoretical physicist"
@@ -1534,18 +1344,14 @@ async def test_daily_summaries_include_aliases_in_prompt(
         return_value=DailySummaries(summaries=[UserSummary(user_id=einstein_id, summary="Einstein discussed physics")])
     )
 
-    await memory_manager._create_daily_summaries(physics_guild_id, test_date, UTC)
+    await memory_manager._create_daily_summaries(PHYSICS_GUILD_ID, test_date, UTC)
 
     summary_call_args = mock_summary_client.generate_content.call_args
     prompt = summary_call_args[1]["message"]
     assert "<also_known_as>Albert</also_known_as>" in prompt
 
 
-async def test_extract_aliases_concurrent_processing(
-    memory_manager: MemoryManager, fake_store: FakeStore, mock_alias_client: Mock
-) -> None:
-    physicist_ids = fake_store.physicist_ids
-
+async def test_extract_aliases_concurrent_processing(memory_manager: MemoryManager, mock_alias_client: Mock) -> None:
     async def slow_extract(message: str, **kwargs: object) -> UserAliases:
         await asyncio.sleep(0.1)
         return UserAliases(aliases=["Name"])
@@ -1553,9 +1359,9 @@ async def test_extract_aliases_concurrent_processing(
     mock_alias_client.generate_content = AsyncMock(side_effect=slow_extract)
 
     user_facts = {
-        physicist_ids["Einstein"]: "Facts A",
-        physicist_ids["Bohr"]: "Facts B",
-        physicist_ids["Planck"]: "Facts C",
+        PHYSICIST_IDS["Einstein"]: "Facts A",
+        PHYSICIST_IDS["Bohr"]: "Facts B",
+        PHYSICIST_IDS["Planck"]: "Facts C",
     }
 
     start_time = asyncio.get_event_loop().time()
@@ -1572,28 +1378,24 @@ async def test_local_today_is_current_day_while_utc_is_still_yesterday(
     redis_cache: NullRedisCache,
     tokyo_summaries: dict[int, str],
 ) -> None:
-    physics_guild_id = fake_store.physics_guild_id
-
     # 20:00 UTC on Mar 3 is already 05:00 on Mar 4 in Tokyo
     now_utc = datetime(1905, 3, 3, 20, 0, tzinfo=timezone.utc)
     with patch("memory_manager.datetime") as mock_datetime:
         mock_datetime.now.side_effect = lambda tz: now_utc.astimezone(tz)
 
-        await tokyo_memory_manager._daily_summary(physics_guild_id, date(1905, 3, 4))
-        await tokyo_memory_manager._daily_summary(physics_guild_id, date(1905, 3, 3))
+        await tokyo_memory_manager._daily_summary(PHYSICS_GUILD_ID, date(1905, 3, 4))
+        await tokyo_memory_manager._daily_summary(PHYSICS_GUILD_ID, date(1905, 3, 3))
 
-    assert await redis_cache.get_daily_summary(physics_guild_id, date(1905, 3, 4)) is not None
-    assert await fake_store.get_daily_summaries(physics_guild_id, date(1905, 3, 3)) == tokyo_summaries
+    assert await redis_cache.get_daily_summary(PHYSICS_GUILD_ID, date(1905, 3, 4)) is not None
+    assert await fake_store.get_daily_summaries(PHYSICS_GUILD_ID, date(1905, 3, 3)) == tokyo_summaries
 
-    assert await fake_store.get_daily_summaries(physics_guild_id, date(1905, 3, 4)) == {}
+    assert await fake_store.get_daily_summaries(PHYSICS_GUILD_ID, date(1905, 3, 4)) == {}
 
 
 async def test_summary_input_uses_guild_local_timestamps(
-    tokyo_memory_manager: MemoryManager, fake_store: FakeStore, mock_summary_client: Mock
+    tokyo_memory_manager: MemoryManager, mock_summary_client: Mock
 ) -> None:
-    physics_guild_id = fake_store.physics_guild_id
-
-    await tokyo_memory_manager._create_daily_summaries(physics_guild_id, date(1905, 3, 3), TOKYO)
+    await tokyo_memory_manager._create_daily_summaries(PHYSICS_GUILD_ID, date(1905, 3, 3), TOKYO)
 
     summary_input = mock_summary_client.generate_content.call_args.kwargs["message"]
     assert "<timestamp>1905-03-03 Fri 18:15 +09:00</timestamp>" in summary_input

@@ -13,7 +13,7 @@ from general_query_generator import GeneralQueryGenerator
 from null_redis_cache import NullRedisCache
 from null_telemetry import NullTelemetry
 from request_context import RequestContextBuilder
-from request_helpers import make_request, utc_store
+from request_helpers import make_request, passthrough_user_resolver, utc_store
 from research_handoff import ResearchHandoffService
 from response_summarizer import ResponseSummarizer
 from schemas import GeneralParams
@@ -40,9 +40,8 @@ def generator(
     response_summarizer = ResponseSummarizer(claude_haiku_client, telemetry)
     mock_store = Mock()
     mock_store.get_user_facts = AsyncMock(return_value=None)
-    mock_user_resolver = Mock()
+    mock_user_resolver = passthrough_user_resolver()
     mock_user_resolver.get_display_name = AsyncMock(return_value="TestUser")
-    mock_user_resolver.replace_user_mentions_with_names = AsyncMock(side_effect=lambda text, guild_id: text)
     conversation_formatter = ConversationFormatter(mock_user_resolver, utc_store())
     mock_memory_manager = Mock()
     mock_memory_manager.build_memory_prompt = AsyncMock(return_value="")
